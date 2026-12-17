@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type CSSProperties } from 'react'
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import {
   ArrowUp,
   CircleDollarSign,
@@ -18,13 +18,44 @@ import {
   type HandView,
   type PlayerAction,
 } from './game/blackjack'
-import { recommendBasicStrategy, recommendInsurance } from './game/strategy/basicStrategy'
+import { recommendBasicStrategy } from './game/strategy/basicStrategy'
 import { compositionNote } from './game/strategy/compositionStrategy'
 import { calculateCount, createShoeObservationState, observePublicCards, resetShoeObservation } from './game/strategy/exposedCardLedger'
 import { COUNTING_SYSTEMS } from './game/strategy/countingSystems'
-import { analyzeObservableActions, effectOfRemoval, insuranceProbability } from './game/strategy/expectedValue'
+import {
+  analyzeCompositionTable,
+  analyzeObservableActions,
+  compareDealerRules,
+  compositionBeforeCurrentDeal,
+  effectOfRemoval,
+  type CardRank,
+  type CompositionEVTable,
+  type StartingHandFamily,
+} from './game/strategy/expectedValue'
+import { analyzeShoePenetration } from './game/strategy/tableAnalysis'
 import { createPublicGameState, publicExposedCards } from './game/strategy/publicGameState'
 import { insuranceExplanation } from './game/strategy/explanations'
+import { evaluateCountDeviations } from './game/strategy/countDeviations'
+import { analyzeInsuranceOpportunity } from './game/strategy/insuranceAnalysis'
+import { calculateBetRecommendation, type BettingPolicy } from './game/strategy/bettingAnalysis'
+import {
+  analyzeBankrollRisk,
+  optimizeKellyFractions,
+  type BankrollRiskMetrics,
+  type ObservedRoundOutcome,
+} from './game/strategy/bankrollRisk'
+import {
+  createTrainingProgress,
+  evaluateTrainingAnswer,
+  readTrainingProgress,
+  writeTrainingProgress,
+  type TrainingProgress,
+} from './game/strategy/trainingProgress'
+import {
+  compareStrategies,
+  type StrategyComparisonProgress,
+  type StrategyComparisonResult,
+} from './game/simulation/strategyComparison'
 import { Event } from '@blackjacktrainer/blackjack-simulator'
 import type { CountingSystemId, StrategyMode, StrategyRecommendation } from './game/strategy/types'
 import './App.css'
@@ -40,6 +71,8 @@ const suitSymbols: Record<string, string> = {
   h: '♥',
   s: '♠',
 }
+
+const compositionTableUpcards: CardRank[] = ['2', '3', '4', '5', '6', '7', '8', '9', 'T', 'A']
 
 function formatMoney(cents: number) {
   return money.format(cents / 100)
@@ -118,17 +151,166 @@ function resultText(hands: HandView[]) {
   return 'ROUND COMPLETE'
 }
 
+function trajectoryChartPath(
+  points: BankrollRiskMetrics['bankrollTrajectoryCents'],
+  key: 'p5' | 'p50' | 'p95',
+  minimum: number,
+  maximum: number,
+): string {
+  const left = 28
+  const top = 8
+  const width = 284
+  const height = 108
+  const range = maximum - minimum || 1
+  const lastRound = points.at(-1)?.round ?? 1
+  return points.map((point, index) => {
+    const x = left + (lastRound === 0 ? 0 : (point.round / lastRound) * width)
+    const y = top + height - ((point[key] - minimum) / range) * height
+    return `${index === 0 ? 'M' : 'L'} ${x.toFixed(1)} ${y.toFixed(1)}`
+  }).join(' ')
+}
+
+function BankrollTrajectoryChart({ metrics }: { metrics: BankrollRiskMetrics }) {
+  const points = metrics.bankrollTrajectoryCents
+  const minimum = Math.min(...points.map((point) => point.p5))
+  const maximum = Math.max(...points.map((point) => point.p95))
+  const band = [
+    trajectoryChartPath(points, 'p95', minimum, maximum),
+    trajectoryChartPath([...points].reverse(), 'p5', minimum, maximum).replace(/^M/, 'L'),
+    'Z',
+  ].join(' ')
+
+  return (
+    <figure className="simulation-chart">
+      <figcaption>Sampled bankroll trajectory · P5 / P50 / P95</figcaption>
+      <svg viewBox="0 0 320 140" role="img" aria-labelledby="trajectory-title trajectory-description">
+        <title id="trajectory-title">Empirical bootstrap bankroll trajectory</title>
+        <desc id="trajectory-description">
+          {metrics.sessionRounds} round paths, sampled from the observed completed-round returns. The shaded band shows the 5th to 95th percentile and the line shows the median. Starting bankroll {formatMoney(points[0].p50)}; final bankroll percentiles {formatMoney(points.at(-1)?.p5 ?? 0)}, {formatMoney(points.at(-1)?.p50 ?? 0)}, and {formatMoney(points.at(-1)?.p95 ?? 0)}.
+        </desc>
+        <path className="trajectory-band" d={band} />
+        <path className="trajectory-line" d={trajectoryChartPath(points, 'p50', minimum, maximum)} />
+        <line className="chart-axis" x1="28" y1="116" x2="312" y2="116" />
+        <text className="chart-label" x="28" y="133">0</text>
+        <text className="chart-label" x="312" y="133" textAnchor="end">{metrics.sessionRounds} rounds</text>
+      </svg>
+      <div className="chart-summary" aria-label="Trajectory values">
+        <span>Start: {formatMoney(points[0].p50)} median</span>
+        <span>Finish P5 / P50 / P95: {formatMoney(points.at(-1)?.p5 ?? 0)} / {formatMoney(points.at(-1)?.p50 ?? 0)} / {formatMoney(points.at(-1)?.p95 ?? 0)}</span>
+      </div>
+      <details className="chart-data">
+        <summary>Accessible trajectory data table</summary>
+        <div className="chart-table-scroll">
+          <table>
+            <thead><tr><th scope="col">Round</th><th scope="col">P5 bankroll</th><th scope="col">Median</th><th scope="col">P95 bankroll</th></tr></thead>
+            <tbody>
+              {points.map((point) => (
+                <tr key={point.round}>
+                  <th scope="row">{point.round}</th>
+                  <td>{formatMoney(point.p5)}</td>
+                  <td>{formatMoney(point.p50)}</td>
+                  <td>{formatMoney(point.p95)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </details>
+    </figure>
+  )
+}
+
+function FinalProfitDistributionChart({ metrics }: { metrics: BankrollRiskMetrics }) {
+  const bins = metrics.finalProfitDistributionCents
+  const maximumCount = Math.max(...bins.map((bin) => bin.pathCount), 1)
+  const barWidth = 284 / bins.length
+
+  return (
+    <figure className="simulation-chart">
+      <figcaption>Simulated session net-profit distribution</figcaption>
+      <svg viewBox="0 0 320 140" role="img" aria-labelledby="profit-title profit-description">
+        <title id="profit-title">Empirical bootstrap final-profit distribution</title>
+        <desc id="profit-description">
+          {bins.reduce((sum, bin) => sum + bin.pathCount, 0).toLocaleString()} sampled session outcomes, grouped by final net profit. The chart is a resampling of observed round returns and is not a blackjack strategy simulation.
+        </desc>
+        {bins.map((bin, index) => {
+          const height = (bin.pathCount / maximumCount) * 102
+          return (
+            <rect
+              key={`${bin.lowerBoundCents}-${bin.upperBoundCents}`}
+              className="profit-bin"
+              x={28 + index * barWidth + 1}
+              y={112 - height}
+              width={Math.max(1, barWidth - 2)}
+              height={height}
+            >
+              <title>{`${formatMoney(bin.lowerBoundCents)} to ${formatMoney(bin.upperBoundCents)}: ${bin.pathCount} paths`}</title>
+            </rect>
+          )
+        })}
+        <line className="chart-axis" x1="28" y1="116" x2="312" y2="116" />
+        <text className="chart-label" x="28" y="133">{formatMoney(bins[0]?.lowerBoundCents ?? 0)}</text>
+        <text className="chart-label" x="312" y="133" textAnchor="end">{formatMoney(bins.at(-1)?.upperBoundCents ?? 0)}</text>
+      </svg>
+      <details className="chart-data">
+        <summary>Accessible profit-bin counts</summary>
+        <div className="chart-table-scroll">
+          <table>
+            <thead><tr><th scope="col">Net profit range</th><th scope="col">Paths</th></tr></thead>
+            <tbody>
+              {bins.map((bin) => (
+                <tr key={`${bin.lowerBoundCents}-${bin.upperBoundCents}`}>
+                  <td>{formatMoney(bin.lowerBoundCents)} – {formatMoney(bin.upperBoundCents)}</td>
+                  <td>{bin.pathCount}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </details>
+    </figure>
+  )
+}
+
 function App() {
   const [game] = useState(createGame)
   const [revision, setRevision] = useState(0)
   const [betDollars, setBetDollars] = useState(10)
+  const [minimumBetDollars, setMinimumBetDollars] = useState(10)
+  const [maximumBetDollars, setMaximumBetDollars] = useState(500)
+  const [bettingPolicy, setBettingPolicy] = useState<BettingPolicy>('flat')
+  const [fixedBankrollPercent, setFixedBankrollPercent] = useState(1)
+  const [riskSessionRounds, setRiskSessionRounds] = useState(100)
+  const [riskTargetMultiplier, setRiskTargetMultiplier] = useState(2)
+  const [assumeRepresentativeSample, setAssumeRepresentativeSample] = useState(false)
+  const [observedRoundOutcomes, setObservedRoundOutcomes] = useState<ObservedRoundOutcome[]>([])
+  const pendingRound = useRef<{
+    startingBankrollCents: number
+    initialWagerCents: number
+    insuranceWagerCents: number
+  } | null>(null)
   const [roundNumber, setRoundNumber] = useState(0)
   const [insuranceTaken, setInsuranceTaken] = useState(false)
   const [notice, setNotice] = useState('')
+  const [trainingLoad] = useState(() => readTrainingProgress(localStorage))
+  const [trainingProgress, setTrainingProgress] = useState<TrainingProgress>(trainingLoad.progress)
+  const [trainingStorageNotice, setTrainingStorageNotice] = useState(trainingLoad.error)
+  const [comparisonShoes, setComparisonShoes] = useState(100)
+  const [comparisonSeed, setComparisonSeed] = useState(20261215)
+  const [comparisonResult, setComparisonResult] = useState<StrategyComparisonResult | null>(null)
+  const [comparisonProgress, setComparisonProgress] = useState<StrategyComparisonProgress | null>(null)
+  const [comparisonRunning, setComparisonRunning] = useState(false)
+  const [comparisonError, setComparisonError] = useState<string | null>(null)
+  const [examFeedback, setExamFeedback] = useState<{
+    selectedAction: PlayerAction
+    expectedAction: PlayerAction | null
+    correct: boolean | null
+    scored: boolean
+  } | null>(null)
   const [coachEnabled, setCoachEnabled] = useState(() => localStorage.getItem('blackjack-coach-enabled') !== 'false')
   const [strategyMode, setStrategyMode] = useState<StrategyMode>(() => {
     const stored = localStorage.getItem('blackjack-strategy-mode')
-    return stored === 'basic' || stored === 'composition' || stored === 'card-counting' || stored === 'mathematical-analysis' || stored === 'classic'
+    return stored === 'basic' || stored === 'composition' || stored === 'card-counting' || stored === 'mathematical-analysis' || stored === 'classic' || stored === 'exam'
       ? stored
       : 'basic'
   })
@@ -143,6 +325,11 @@ function App() {
     return stored && stored in COUNTING_SYSTEMS ? stored as CountingSystemId : 'hilo'
   })
   const [expandedCoach, setExpandedCoach] = useState(false)
+  const [compositionTableUpcard, setCompositionTableUpcard] = useState<CardRank | null>(null)
+  const [compositionTableResult, setCompositionTableResult] = useState<{
+    key: string
+    table: CompositionEVTable
+  } | null>(null)
   const [observationState, setObservationState] = useState(() => createShoeObservationState(52, 52, 1))
   const table = useMemo(() => {
     void revision
@@ -150,8 +337,36 @@ function App() {
   }, [game, revision])
   const actions = availableActions(game)
   const bettingOpen = table.stage === 'betting' || table.stage === 'settled'
-  const currentBetCents = betDollars * 100
-  const canAffordBet = table.balanceCents >= currentBetCents
+  const activeBettingPolicy: 'flat' | 'fixed-fraction' =
+    (strategyMode === 'card-counting' || strategyMode === 'mathematical-analysis') &&
+    bettingPolicy === 'fixed-fraction'
+      ? 'fixed-fraction'
+      : 'flat'
+  const bettingRecommendation = useMemo(() => calculateBetRecommendation({
+    policy: activeBettingPolicy,
+    bankrollCents: table.balanceCents,
+    baseWagerCents: betDollars * 100,
+    minimumWagerCents: minimumBetDollars * 100,
+    maximumWagerCents: maximumBetDollars * 100,
+    fixedBankrollFraction: fixedBankrollPercent / 100,
+  }), [
+    activeBettingPolicy,
+    betDollars,
+    minimumBetDollars,
+    maximumBetDollars,
+    fixedBankrollPercent,
+    table.balanceCents,
+  ])
+  const currentBetCents = bettingRecommendation.suggestedWagerCents ?? 0
+  const canAffordBet = bettingRecommendation.status === 'recommended'
+  const activeBetCents = table.hands[0]?.betCents ?? currentBetCents
+  const projectedWagerFraction = table.balanceCents > 0
+    ? Math.min(1, Math.max(Number.EPSILON, currentBetCents / table.balanceCents))
+    : Math.min(1, fixedBankrollPercent / 100)
+  const riskRuinThresholdCents = Math.max(
+    minimumBetDollars * 100,
+    activeBettingPolicy === 'flat' ? Math.max(minimumBetDollars * 100, currentBetCents) : 0,
+  )
   const dealerUpcard = table.dealerCards.find((card) => card.faceUp)
   const publicState = useMemo(() => {
     const state = createPublicGameState(table)
@@ -160,6 +375,8 @@ function App() {
       exposedCards: observationState.observations.map((card) => ({ id: card.id, rank: card.rank, suit: card.suit })),
     }
   }, [table, observationState])
+  const activeTableUpcard = compositionTableUpcard ?? publicState.dealerUpcard?.rank ?? null
+  const compositionTableKey = `${activeTableUpcard ?? 'none'}|${JSON.stringify(publicState.rules)}|${compositionBeforeCurrentDeal(publicState).join(',')}`
 
   useEffect(() => {
     const onShuffle = () => {
@@ -187,30 +404,85 @@ function App() {
   }, [showCount])
 
   const focusedHand = table.hands[table.focusedHandIndex]
+  const insuranceAnalysis = table.stage === 'insurance'
+    ? analyzeInsuranceOpportunity(publicState, focusedHand ?? null)
+    : null
+  const exactInsuranceVisible = strategyMode !== 'card-counting' || showCount
+  const insuranceRecommendedAction = exactInsuranceVisible
+    ? insuranceAnalysis?.action ?? 'decline-insurance'
+    : 'decline-insurance'
+  const deviationEvaluation = focusedHand
+    ? evaluateCountDeviations(publicState, countState, focusedHand)
+    : null
   let recommendation: StrategyRecommendation | null = null
-  let insuranceAnalysis: ReturnType<typeof recommendInsurance> | null = null
 
   if (strategyMode !== 'classic' && focusedHand) {
     recommendation = recommendBasicStrategy(publicState, focusedHand)
   }
-  if (table.stage === 'insurance') {
-    insuranceAnalysis = recommendInsurance()
-  }
-
   const composition = focusedHand ? compositionNote(focusedHand) : null
   const evAnalysis = useMemo(() => (
     strategyMode === 'mathematical-analysis' && focusedHand
       ? analyzeObservableActions(publicState, focusedHand)
       : null
   ), [strategyMode, publicState, focusedHand])
+  const dealerRuleComparison = useMemo(() => (
+    strategyMode === 'mathematical-analysis' && focusedHand
+      ? compareDealerRules(publicState, focusedHand)
+      : []
+  ), [strategyMode, publicState, focusedHand])
+  const shoePenetration = analyzeShoePenetration(
+    publicState.rules.deckCount,
+    table.cardsRemaining,
+    publicState.rules.shufflePenetration,
+  )
   const removalEffects = useMemo(() => (
     strategyMode === 'mathematical-analysis' && focusedHand
       ? effectOfRemoval(publicState, focusedHand)
       : []
   ), [strategyMode, publicState, focusedHand])
-  const exactInsuranceProbability = table.stage === 'insurance'
-    ? insuranceProbability(publicState)
-    : null
+  function calculateCompositionTable(family: StartingHandFamily) {
+    if (!activeTableUpcard) return
+    setCompositionTableResult({
+      key: compositionTableKey,
+      table: analyzeCompositionTable(
+        compositionBeforeCurrentDeal(publicState),
+        publicState,
+        family,
+        activeTableUpcard ?? undefined,
+      ),
+    })
+  }
+  const bankrollRisk = useMemo(() => analyzeBankrollRisk({
+    observedRoundOutcomes,
+    startingBankrollCents: table.balanceCents,
+    minimumWagerCents: minimumBetDollars * 100,
+    maximumWagerCents: maximumBetDollars * 100,
+    wagerSizingMethod: activeBettingPolicy,
+    flatWagerCents: Math.max(minimumBetDollars * 100, currentBetCents),
+    wagerFraction: projectedWagerFraction,
+    sessionRounds: riskSessionRounds,
+    simulationPaths: 2000,
+    targetMultiplier: riskTargetMultiplier,
+    seed: 20261210,
+    assumeRepresentativeStationarySample: assumeRepresentativeSample,
+  }), [
+    observedRoundOutcomes,
+    table.balanceCents,
+    minimumBetDollars,
+    maximumBetDollars,
+    activeBettingPolicy,
+    currentBetCents,
+    projectedWagerFraction,
+    riskSessionRounds,
+    riskTargetMultiplier,
+    assumeRepresentativeSample,
+  ])
+  const observedSampleKelly = useMemo(
+    () => assumeRepresentativeSample
+      ? optimizeKellyFractions(observedRoundOutcomes.map((outcome) => outcome.netProfitCents / outcome.openingWagerCents))
+      : null,
+    [assumeRepresentativeSample, observedRoundOutcomes],
+  )
 
   function refresh() {
     const refreshedTable = snapshotGame(game)
@@ -220,33 +492,112 @@ function App() {
       publicExposedCards(refreshedPublicState),
       refreshedTable.cardsRemaining,
     ))
+    if (pendingRound.current && refreshedTable.stage === 'settled') {
+      const { startingBankrollCents, initialWagerCents, insuranceWagerCents } = pendingRound.current
+      if (initialWagerCents <= 0) throw new Error('Cannot record a completed round without its initial wager.')
+      const netProfitCents = refreshedTable.balanceCents - startingBankrollCents
+      const totalWageredCents = refreshedTable.hands.reduce((sum, hand) => sum + hand.betCents, 0) + insuranceWagerCents
+      setObservedRoundOutcomes((current) => [
+        ...current,
+        { netProfitCents, openingWagerCents: initialWagerCents, totalWageredCents },
+      ].slice(-5000))
+      pendingRound.current = null
+    }
     setRevision((value) => value + 1)
   }
 
   function dealNextHand() {
     if (!canAffordBet) {
-      setNotice('Your balance is below this wager.')
+      setNotice(bettingRecommendation.explanation)
       return
     }
 
     setNotice('')
     setInsuranceTaken(false)
     setRoundNumber((value) => value + 1)
+    pendingRound.current = {
+      startingBankrollCents: table.balanceCents,
+      initialWagerCents: currentBetCents,
+      insuranceWagerCents: 0,
+    }
     beginHand(game, currentBetCents)
     refresh()
   }
 
   function makeMove(action: PlayerAction) {
     setNotice('')
-    if (action === 'insure') setInsuranceTaken(true)
-    if (action === 'declineInsurance') setInsuranceTaken(false)
+    if (strategyMode === 'exam' && (table.stage === 'insurance' || table.stage === 'playing')) {
+      const expectedAction = table.stage === 'insurance' ? 'decline-insurance' : recommendation?.action ?? null
+      const answer = evaluateTrainingAnswer(trainingProgress, action, expectedAction, actions)
+      setExamFeedback({
+        selectedAction: action,
+        expectedAction: answer.expectedAction,
+        correct: answer.correct,
+        scored: answer.scored,
+      })
+      if (answer.scored) {
+        setTrainingProgress(answer.progress)
+        setTrainingStorageNotice(writeTrainingProgress(localStorage, answer.progress))
+      }
+    }
+    if (action === 'insure' || action === 'declineInsurance') {
+      const round = pendingRound.current
+      if (!round) throw new Error('An insurance decision was made without an active round.')
+      pendingRound.current = {
+        ...round,
+        insuranceWagerCents: action === 'insure' ? round.initialWagerCents / 2 : 0,
+      }
+      setInsuranceTaken(action === 'insure')
+    }
     playAction(game, action)
     refresh()
   }
 
+  function resetTrainingProgress() {
+    const emptyProgress = createTrainingProgress()
+    setTrainingProgress(emptyProgress)
+    setExamFeedback(null)
+    setTrainingStorageNotice(writeTrainingProgress(localStorage, emptyProgress))
+  }
+
+  async function runStrategyComparison() {
+    setComparisonRunning(true)
+    setComparisonError(null)
+    setComparisonResult(null)
+    setComparisonProgress({ completedShoes: 0, totalShoes: comparisonShoes })
+    try {
+      const result = await compareStrategies({
+        seed: comparisonSeed,
+        shoes: comparisonShoes,
+        openingWagerCents: currentBetCents,
+      }, setComparisonProgress)
+      setComparisonResult(result)
+    } catch (error) {
+      setComparisonError(error instanceof Error ? error.message : 'Strategy comparison failed.')
+    } finally {
+      setComparisonRunning(false)
+    }
+  }
+
   function adjustBet(amount: number) {
-    setBetDollars((value) => Math.min(500, Math.max(10, value + amount)))
+    setBetDollars((value) => Math.min(maximumBetDollars, Math.max(minimumBetDollars, value + amount)))
     setNotice('')
+  }
+
+  function changeMinimumBet(value: string) {
+    const parsed = Number(value)
+    if (!Number.isFinite(parsed)) return
+    const nextMinimum = Math.min(maximumBetDollars, Math.max(10, Math.min(500, parsed)))
+    setMinimumBetDollars(nextMinimum)
+    setBetDollars((current) => Math.max(nextMinimum, current))
+  }
+
+  function changeMaximumBet(value: string) {
+    const parsed = Number(value)
+    if (!Number.isFinite(parsed)) return
+    const nextMaximum = Math.max(minimumBetDollars, Math.min(500, Math.max(10, parsed)))
+    setMaximumBetDollars(nextMaximum)
+    setBetDollars((current) => Math.min(nextMaximum, current))
   }
 
   function setMode(mode: StrategyMode) {
@@ -382,11 +733,11 @@ function App() {
                 <div className="wager-control">
                   <span className="eyebrow">YOUR WAGER</span>
                   <div className="wager-stepper">
-                    <button type="button" className="icon-button" onClick={() => adjustBet(-5)} disabled={betDollars <= 10} aria-label="Decrease wager">
+                    <button type="button" className="icon-button" onClick={() => adjustBet(-5)} disabled={activeBettingPolicy === 'fixed-fraction' || betDollars <= minimumBetDollars} aria-label="Decrease wager">
                       <Minus size={16} />
                     </button>
                     <strong>{formatMoney(currentBetCents)}</strong>
-                    <button type="button" className="icon-button" onClick={() => adjustBet(5)} disabled={betDollars >= 500} aria-label="Increase wager">
+                    <button type="button" className="icon-button" onClick={() => adjustBet(5)} disabled={activeBettingPolicy === 'fixed-fraction' || betDollars >= maximumBetDollars} aria-label="Increase wager">
                       <Plus size={16} />
                     </button>
                   </div>
@@ -411,14 +762,14 @@ function App() {
                 <div className="decision-copy">
                   <span className="eyebrow">DEALER SHOWS AN ACE</span>
                   <strong>Insurance?</strong>
-                  <small>Side bet {formatMoney(currentBetCents / 2)} · pays 2:1</small>
+                  <small>Side bet {formatMoney(activeBetCents / 2)} · pays 2:1</small>
                 </div>
                 <div className="decision-actions">
                   {actions.includes('declineInsurance') && (
-                    <button type="button" className={`secondary-action ${insuranceAnalysis?.action === 'decline-insurance' && coachEnabled ? 'coach-recommended' : ''}`} onClick={() => makeMove('declineInsurance')}>NO THANKS</button>
+                    <button type="button" className={`secondary-action ${insuranceRecommendedAction === 'decline-insurance' && coachEnabled && strategyMode !== 'classic' && strategyMode !== 'exam' ? 'coach-recommended' : ''}`} onClick={() => makeMove('declineInsurance')}>NO THANKS</button>
                   )}
                   {actions.includes('insure') && (
-                    <button type="button" className="primary-action insurance-action" onClick={() => makeMove('insure')}>
+                    <button type="button" className={`primary-action insurance-action ${insuranceRecommendedAction === 'insure' && coachEnabled && strategyMode !== 'classic' && strategyMode !== 'exam' ? 'coach-recommended' : ''}`} onClick={() => makeMove('insure')}>
                       <ShieldCheck size={16} aria-hidden="true" />
                       <span>TAKE INSURANCE</span>
                     </button>
@@ -434,22 +785,22 @@ function App() {
                 </div>
                 <div className="decision-actions play-actions">
                   {actions.includes('hit') && (
-                    <button type="button" className={`secondary-action ${coachEnabled && recommendation?.action === 'hit' ? 'coach-recommended' : ''}`} onClick={() => makeMove('hit')}>
+                    <button type="button" className={`secondary-action ${coachEnabled && strategyMode !== 'exam' && recommendation?.action === 'hit' ? 'coach-recommended' : ''}`} onClick={() => makeMove('hit')}>
                       <ArrowUp size={16} aria-hidden="true" /> HIT
                     </button>
                   )}
                   {actions.includes('stand') && (
-                    <button type="button" className={`secondary-action ${coachEnabled && recommendation?.action === 'stand' ? 'coach-recommended' : ''}`} onClick={() => makeMove('stand')}>
+                    <button type="button" className={`secondary-action ${coachEnabled && strategyMode !== 'exam' && recommendation?.action === 'stand' ? 'coach-recommended' : ''}`} onClick={() => makeMove('stand')}>
                       <Hand size={16} aria-hidden="true" /> STAND
                     </button>
                   )}
                   {actions.includes('double') && (
-                    <button type="button" className={`secondary-action ${coachEnabled && recommendation?.action === 'double' ? 'coach-recommended' : ''}`} onClick={() => makeMove('double')}>
+                    <button type="button" className={`secondary-action ${coachEnabled && strategyMode !== 'exam' && recommendation?.action === 'double' ? 'coach-recommended' : ''}`} onClick={() => makeMove('double')}>
                       <CircleDollarSign size={16} aria-hidden="true" /> DOUBLE
                     </button>
                   )}
                   {actions.includes('split') && (
-                    <button type="button" className={`secondary-action ${coachEnabled && recommendation?.action === 'split' ? 'coach-recommended' : ''}`} onClick={() => makeMove('split')}>
+                    <button type="button" className={`secondary-action ${coachEnabled && strategyMode !== 'exam' && recommendation?.action === 'split' ? 'coach-recommended' : ''}`} onClick={() => makeMove('split')}>
                       <Split size={16} aria-hidden="true" /> SPLIT
                     </button>
                   )}
@@ -466,9 +817,10 @@ function App() {
               <input
                 type="checkbox"
                 checked={coachEnabled}
+                disabled={strategyMode === 'exam'}
                 onChange={(event) => setCoach(event.target.checked)}
               />
-              <span>{coachEnabled ? 'ON' : 'OFF'}</span>
+              <span>{strategyMode === 'exam' ? 'HIDDEN' : coachEnabled ? 'ON' : 'OFF'}</span>
             </label>
           </div>
 
@@ -480,8 +832,36 @@ function App() {
               <option value="composition">Composition</option>
               <option value="card-counting">Card Counting</option>
               <option value="mathematical-analysis">Mathematical Analysis</option>
+              <option value="exam">Exam</option>
             </select>
           </label>
+
+          {strategyMode === 'exam' && (
+            <section className="risk-panel exam-panel" aria-label="Exam training progress">
+              <span className="eyebrow">BASIC STRATEGY EXAM</span>
+              <p className="coach-detailed">Choose your action without a highlighted recommendation. Each legal play or insurance decision is scored against the existing basic-strategy guidance. Progress is saved in this browser.</p>
+              <div className="count-row">
+                <span>Accuracy</span>
+                <strong>{trainingProgress.answeredDecisions === 0
+                  ? '—'
+                  : `${((trainingProgress.correctDecisions / trainingProgress.answeredDecisions) * 100).toFixed(1)}%`}</strong>
+              </div>
+              <div className="count-row"><span>Correct decisions</span><strong>{trainingProgress.correctDecisions} / {trainingProgress.answeredDecisions}</strong></div>
+              <div className="count-row"><span>Current / best streak</span><strong>{trainingProgress.currentStreak} / {trainingProgress.bestStreak}</strong></div>
+              {examFeedback && (
+                <p className={`coach-detailed exam-feedback ${examFeedback.correct === true ? 'is-correct' : examFeedback.correct === false ? 'is-incorrect' : ''}`} role="status">
+                  {!examFeedback.scored
+                    ? `Not scored: ${examFeedback.expectedAction ? `${examFeedback.expectedAction} is unavailable for this decision.` : 'no basic-strategy reference is available.'}`
+                    : examFeedback.correct
+                      ? `Correct — ${examFeedback.expectedAction} matches the basic-strategy choice.`
+                      : `Not quite — basic strategy recommends ${examFeedback.expectedAction}.`}
+                </p>
+              )}
+              {trainingStorageNotice && <p className="coach-detailed" role="alert">{trainingStorageNotice}</p>}
+              <p className="coach-detailed">This score measures action agreement only. It does not measure hand outcomes or EV loss; some strategy tables still need broader independent validation.</p>
+              <button type="button" className="coach-details" onClick={resetTrainingProgress}>Reset exam progress</button>
+            </section>
+          )}
 
           {(strategyMode === 'card-counting' || strategyMode === 'mathematical-analysis') && (
             <label className="mode-select">
@@ -494,7 +874,7 @@ function App() {
             </label>
           )}
 
-          {coachEnabled && strategyMode !== 'classic' && (
+          {coachEnabled && strategyMode !== 'classic' && strategyMode !== 'exam' && (
             <div className="coach-content">
               {table.stage === 'betting' && (
                 <div className="coach-empty">
@@ -503,16 +883,225 @@ function App() {
                 </div>
               )}
 
+              {bettingOpen && (strategyMode === 'card-counting' || strategyMode === 'mathematical-analysis') && (
+                <div className="betting-panel">
+                  <span className="eyebrow">BETTING ANALYSIS · SIMULATED ONLY</span>
+                  <label className="mode-select">
+                    <span>Betting policy</span>
+                    <select value={bettingPolicy} onChange={(event) => setBettingPolicy(event.target.value as BettingPolicy)}>
+                      <option value="flat">Flat wager</option>
+                      <option value="fixed-fraction">Fixed bankroll fraction</option>
+                      <option value="count-ramp" disabled>Count ramp · needs calibrated edge</option>
+                      <option value="full-kelly" disabled>Full Kelly · unavailable</option>
+                      <option value="half-kelly" disabled>Half Kelly · unavailable</option>
+                      <option value="quarter-kelly" disabled>Quarter Kelly · unavailable</option>
+                      <option value="risk-constrained" disabled>Risk-constrained · unavailable</option>
+                      <option value="observation-only" disabled>Observation-only · unsupported</option>
+                    </select>
+                  </label>
+                  {bettingPolicy === 'fixed-fraction' && (
+                    <label className="mode-select">
+                      <span>Bankroll fraction</span>
+                      <select value={fixedBankrollPercent} onChange={(event) => setFixedBankrollPercent(Number(event.target.value))}>
+                        <option value={1}>1%</option>
+                        <option value={2}>2%</option>
+                        <option value={5}>5%</option>
+                        <option value={10}>10%</option>
+                      </select>
+                    </label>
+                  )}
+                  <div className="bet-limits">
+                    <label>
+                      <span>Minimum</span>
+                      <input type="number" min="10" max={maximumBetDollars} step="5" value={minimumBetDollars} onChange={(event) => changeMinimumBet(event.target.value)} />
+                    </label>
+                    <label>
+                      <span>Maximum</span>
+                      <input type="number" min={minimumBetDollars} max="500" step="5" value={maximumBetDollars} onChange={(event) => changeMaximumBet(event.target.value)} />
+                    </label>
+                  </div>
+                  <div className="count-row"><span>Simulated bankroll</span><strong>{formatMoney(table.balanceCents)}</strong></div>
+                  <div className="count-row"><span>Running count</span><strong>{showCount ? countState.runningCount : 'Hidden'}</strong></div>
+                  <div className="count-row"><span>True count</span><strong>{showCount ? (countState.trueCount === null ? 'N/A' : countState.trueCount) : 'Hidden'}</strong></div>
+                  <div className="count-row"><span>Estimated player advantage</span><strong>Unavailable</strong></div>
+                  <div className="count-row"><span>Estimated house advantage</span><strong>Unavailable</strong></div>
+                  <div className="count-row"><span>Suggested wager</span><strong>{bettingRecommendation.suggestedWagerCents === null ? 'Unavailable' : formatMoney(bettingRecommendation.suggestedWagerCents)}</strong></div>
+                  <p className="coach-detailed">{bettingRecommendation.explanation}</p>
+                  <p className="coach-detailed">Playing decisions and wager sizing are separate. No positive edge is inferred from a positive true count, and wagers are never increased because of prior losses.</p>
+                </div>
+              )}
+
+              {(strategyMode === 'card-counting' || strategyMode === 'mathematical-analysis') && (
+                <section className="risk-panel" aria-label="Bankroll and session risk">
+                  <span className="eyebrow">BANKROLL &amp; SESSION RISK</span>
+                  <p className="coach-detailed">
+                    Uses completed round outcomes: net profit and total stakes include split hands, doubles, naturals, and insurance. Risk paths use your selected flat or fixed-fraction wager method.
+                  </p>
+                  <div className="count-row"><span>Completed round sample</span>                  <strong>{observedRoundOutcomes.length}</strong></div>
+                  <div className="count-row"><span>Projected wager policy</span><strong>{activeBettingPolicy === 'flat' ? 'Flat' : 'Fixed fraction'}</strong></div>
+                  <label className="risk-assumption">
+                    <input
+                      type="checkbox"
+                      checked={assumeRepresentativeSample}
+                      onChange={(event) => setAssumeRepresentativeSample(event.target.checked)}
+                    />
+                    <span>Use this sample as representative and stationary for exploratory estimates</span>
+                  </label>
+                  <div className="risk-controls">
+                    <label className="mode-select">
+                      <span>Session horizon</span>
+                      <select value={riskSessionRounds} onChange={(event) => setRiskSessionRounds(Number(event.target.value))}>
+                        <option value={50}>50 rounds</option>
+                        <option value={100}>100 rounds</option>
+                        <option value={250}>250 rounds</option>
+                        <option value={500}>500 rounds</option>
+                      </select>
+                    </label>
+                    <label className="mode-select">
+                      <span>Bankroll target</span>
+                      <select value={riskTargetMultiplier} onChange={(event) => setRiskTargetMultiplier(Number(event.target.value))}>
+                        <option value={1.5}>1.5× starting bankroll</option>
+                        <option value={2}>2× starting bankroll</option>
+                        <option value={3}>3× starting bankroll</option>
+                      </select>
+                    </label>
+                  </div>
+                  {bankrollRisk.status === 'assumption-not-accepted' && (
+                    <p className="coach-detailed">
+                      Session probabilities are not shown until the stationarity assumption is accepted. At least {bankrollRisk.minimumSampleSize} completed rounds are required.
+                    </p>
+                  )}
+                  {bankrollRisk.status === 'insufficient-sample' && (
+                    <p className="coach-detailed">
+                      Need {bankrollRisk.minimumSampleSize - bankrollRisk.sampleSize} more completed rounds before producing exploratory risk estimates.
+                    </p>
+                  )}
+                  {bankrollRisk.status === 'estimated' && (
+                    <>
+                      <div className="risk-model-label">Exploratory empirical bootstrap · {bankrollRisk.metrics.simulationPaths.toLocaleString()} paths × {bankrollRisk.metrics.sessionRounds} rounds</div>
+                      <div className="count-row"><span>Expected profit / 100 rounds at current opening wager</span><strong>{formatMoney(bankrollRisk.metrics.expectedProfitPer100RoundsPerOpeningWager * activeBetCents)}</strong></div>
+                      <div className="count-row"><span>Expected return / total amount wagered</span><strong>{(bankrollRisk.metrics.expectedReturnPerUnitWagered * 100).toFixed(2)}%</strong></div>
+                      <div className="count-row"><span>Standard deviation / opening wager</span><strong>{(bankrollRisk.metrics.standardDeviationPerOpeningWager * 100).toFixed(2)}%</strong></div>
+                      <div className="count-row"><span>Variance / opening wager²</span><strong>{bankrollRisk.metrics.variancePerOpeningWager.toFixed(4)}</strong></div>
+                      <div className="count-row"><span>Session ends with a loss</span><strong>{(bankrollRisk.metrics.probabilityOfSessionLoss * 100).toFixed(1)}% ({(bankrollRisk.metrics.monteCarloConfidenceIntervals.probabilityOfSessionLoss.lower * 100).toFixed(1)}–{(bankrollRisk.metrics.monteCarloConfidenceIntervals.probabilityOfSessionLoss.upper * 100).toFixed(1)}% MC 95% CI)</strong></div>
+                      <div className="count-row"><span>Reaches target</span><strong>{(bankrollRisk.metrics.probabilityOfReachingTarget * 100).toFixed(1)}% ({(bankrollRisk.metrics.monteCarloConfidenceIntervals.probabilityOfReachingTarget.lower * 100).toFixed(1)}–{(bankrollRisk.metrics.monteCarloConfidenceIntervals.probabilityOfReachingTarget.upper * 100).toFixed(1)}% MC 95% CI)</strong></div>
+                      <div className="count-row"><span>Average maximum drawdown</span><strong>{(bankrollRisk.metrics.averageMaximumDrawdown * 100).toFixed(1)}%</strong></div>
+                      <div className="count-row"><span>Risk of ruin</span><strong>{(bankrollRisk.metrics.riskOfRuin * 100).toFixed(1)}% ({(bankrollRisk.metrics.monteCarloConfidenceIntervals.riskOfRuin.lower * 100).toFixed(1)}–{(bankrollRisk.metrics.monteCarloConfidenceIntervals.riskOfRuin.upper * 100).toFixed(1)}% MC 95% CI)</strong></div>
+                      <div className="count-row"><span>Ruin threshold</span><strong>Below {formatMoney(riskRuinThresholdCents)}</strong></div>
+                      <div className="count-row"><span>Expected log growth / round at starting bankroll</span><strong>{(bankrollRisk.metrics.expectedLogGrowthPerRound * 100).toFixed(3)}%</strong></div>
+                      <div className="count-row"><span>Bankroll P5 / P50 / P95</span><strong>{formatMoney(bankrollRisk.metrics.bankrollPercentilesCents.p5)} / {formatMoney(bankrollRisk.metrics.bankrollPercentilesCents.p50)} / {formatMoney(bankrollRisk.metrics.bankrollPercentilesCents.p95)}</strong></div>
+                      <div className="count-row"><span>N-zero</span><strong>{bankrollRisk.metrics.nZero === null ? 'N/A' : bankrollRisk.metrics.nZero.toFixed(1)}</strong></div>
+                      <div className="count-row"><span>SCORE</span><strong>Not estimated</strong></div>
+                      <div className="simulation-visualizations">
+                        <BankrollTrajectoryChart metrics={bankrollRisk.metrics} />
+                        <FinalProfitDistributionChart metrics={bankrollRisk.metrics} />
+                      </div>
+                      {observedSampleKelly && (
+                        <div className="kelly-readout">
+                          <strong>Observed-sample Kelly · educational only</strong>
+                          <span>Full {(observedSampleKelly.full * 100).toFixed(2)}% · Half {(observedSampleKelly.half * 100).toFixed(2)}% · Quarter {(observedSampleKelly.quarter * 100).toFixed(2)}%</span>
+                          <span>These historical fractions are not connected to the active wager recommendation.</span>
+                        </div>
+                      )}
+                      <p className="coach-detailed">{bankrollRisk.metrics.ruinDefinition} The sample bootstrap assumes representative, stationary, exchangeable round returns; it is not a forecast and does not guarantee future outcomes. Charts show resampled session outcomes from the observed sample, not simulated blackjack deals or a comparison of playing strategies. Parentheses show Wilson 95% intervals for Monte Carlo sampling error only, not uncertainty in the observed return model.</p>
+                    </>
+                  )}
+                  <p className="coach-detailed">
+                    N-zero is variance divided by squared expected return and is shown only for a positive sample mean. SCORE is omitted because no independently validated advantage/variance model supports that metric here.
+                  </p>
+                </section>
+              )}
+
+              {strategyMode === 'mathematical-analysis' && (
+                <section className="risk-panel strategy-comparison" aria-label="Strategy comparison simulation">
+                  <span className="eyebrow">STRATEGY COMPARISON · SEEDED SIMULATION</span>
+                  <p className="coach-detailed">
+                    Both policies receive identical seeded one-deck shoes, rules, and opening wagers. Results use complete shuffled shoes as the sampling units and include split/double outcomes. The second policy is a deliberately simple reference, not a recommended strategy.
+                  </p>
+                  <div className="risk-controls">
+                    <label className="mode-select">
+                      <span>Shoes per policy</span>
+                      <select value={comparisonShoes} disabled={comparisonRunning} onChange={(event) => setComparisonShoes(Number(event.target.value))}>
+                        <option value={30}>30 shoes</option>
+                        <option value={100}>100 shoes</option>
+                        <option value={250}>250 shoes</option>
+                        <option value={500}>500 shoes</option>
+                      </select>
+                    </label>
+                    <label className="mode-select">
+                      <span>Random seed</span>
+                      <input
+                        type="number"
+                        min="0"
+                        max="4294967295"
+                        step="1"
+                        value={comparisonSeed}
+                        disabled={comparisonRunning}
+                        onChange={(event) => setComparisonSeed(Number(event.target.value))}
+                      />
+                    </label>
+                  </div>
+                  <div className="count-row"><span>Opening wager · same for both</span><strong>{formatMoney(currentBetCents)}</strong></div>
+                  <button type="button" className="composition-table-button comparison-run" onClick={() => void runStrategyComparison()} disabled={comparisonRunning || !canAffordBet}>
+                    {comparisonRunning ? 'SIMULATION RUNNING…' : 'RUN PAIRED COMPARISON'}
+                  </button>
+                  {comparisonRunning && comparisonProgress && (
+                    <p className="coach-detailed" role="status">
+                      Completed {comparisonProgress.completedShoes} of {comparisonProgress.totalShoes} paired shoes…
+                    </p>
+                  )}
+                  {comparisonError && <p className="coach-detailed" role="alert">{comparisonError}</p>}
+                  {comparisonResult && (
+                    <div className="comparison-results" role="status">
+                      <div className="comparison-rules">
+                        Seed {comparisonResult.seed} · {comparisonResult.shoes} paired shoes · {comparisonResult.rules}
+                      </div>
+                      {[comparisonResult.basicStrategy, comparisonResult.hitBelow17].map((policy) => (
+                        <section className="comparison-policy" key={policy.id}>
+                          <strong>{policy.label}</strong>
+                          <div className="count-row"><span>Rounds / player hands</span><strong>{policy.roundsPlayed.toLocaleString()} / {policy.playerHands.toLocaleString()}</strong></div>
+                          <div className="count-row"><span>Net result</span><strong>{formatMoney(policy.netProfitCents)}</strong></div>
+                          <div className="count-row"><span>Mean net per opening wager · shoe-cluster 95% CI</span><strong>{formatMoney(policy.meanProfitPerOpeningWagerCents)} ({formatMoney(policy.confidenceInterval95Cents.lower)} to {formatMoney(policy.confidenceInterval95Cents.upper)})</strong></div>
+                          <div className="count-row"><span>Return / total stakes</span><strong>{(policy.returnOnTotalWagered * 100).toFixed(2)}%</strong></div>
+                        </section>
+                      ))}
+                      <div className="comparison-difference">
+                        <strong>Paired difference · Basic Strategy minus Hit below 17</strong>
+                        <span>{formatMoney(comparisonResult.pairedDifferencePerOpeningWagerCents)} per round</span>
+                        <small>Paired shoe-level 95% CI: {formatMoney(comparisonResult.pairedDifferenceConfidenceInterval95Cents.lower)} to {formatMoney(comparisonResult.pairedDifferenceConfidenceInterval95Cents.upper)}</small>
+                      </div>
+                      <p className="coach-detailed">
+                        Monte Carlo only; confidence intervals use paired full-shoe clusters. This run is reproducible for the shown seed and active fixed rules, but results are not an exact EV calculation, a proof of optimality, or a forecast. The basic-strategy chart itself has documented validation limits. Insurance is declined in both policies.
+                      </p>
+                    </div>
+                  )}
+                </section>
+              )}
+
               {table.stage === 'insurance' && insuranceAnalysis && (
                 <>
                   <div className="coach-recommendation">
-                    <span>Insurance</span>
-                    <strong>DECLINE</strong>
+                    <span>{exactInsuranceVisible ? 'Exact composition insurance' : 'Basic-strategy insurance'}</span>
+                    <strong>{insuranceRecommendedAction === 'insure' ? 'INSURE' : 'DECLINE'}</strong>
                   </div>
-                  <p className="coach-concise">{insuranceAnalysis.concise}</p>
-                  {exactInsuranceProbability !== null && (
+                  {!exactInsuranceVisible ? (
+                    <p className="coach-concise">Basic strategy declines insurance. Reveal the count to see exact-composition insurance and ten-side-count analysis.</p>
+                  ) : (
+                    <>
+                      <p className="coach-concise">{insuranceAnalysis.explanation}</p>
+                      <div className="count-row"><span>Dealer ten probability</span><strong>{(insuranceAnalysis.tenCardProbability * 100).toFixed(2)}%</strong></div>
+                      <div className="count-row"><span>Insurance EV per side-bet unit</span><strong>{insuranceAnalysis.expectedValuePerInsuranceWager >= 0 ? '+' : ''}{(insuranceAnalysis.expectedValuePerInsuranceWager * 100).toFixed(2)}%</strong></div>
+                      <p className="coach-detailed">
+                        {insuranceAnalysis.tenCardsRemaining} ten-valued cards among {insuranceAnalysis.unknownCards} unseen cards; break-even is 33.33%. The exact composition uses visible cards and leaves the hidden hole card unknown.
+                      </p>
+                      <p className="coach-detailed">
+                        Basic strategy normally declines insurance. This exact-composition decision is separate from the main hand; a positive side-bet EV does not mean the player has a positive overall hand advantage.
+                      </p>
+                    </>
+                  )}
+                  {exactInsuranceVisible && insuranceAnalysis.evenMoney && (
                     <p className="coach-detailed">
-                      Exact remaining-deck ten-card probability: {(exactInsuranceProbability * 100).toFixed(2)}%. Break-even is 33.33%.
+                      Even-money comparison: {insuranceAnalysis.evenMoney.preferred.replace('-', ' ')}. Locking even money has expected value {formatMoney(Math.round(insuranceAnalysis.evenMoney.insuranceExpectedValuePerMainWager * activeBetCents))} and zero variance per main wager; declining has expected value {formatMoney(Math.round(insuranceAnalysis.evenMoney.declineExpectedValuePerMainWager * activeBetCents))} and variance {insuranceAnalysis.evenMoney.declineVariancePerMainWagerSquared.toFixed(3)} wager². This table does not provide a separate even-money action.
                     </p>
                   )}
                   <button type="button" className="coach-details" onClick={() => setExpandedCoach((value) => !value)}>
@@ -557,7 +1146,14 @@ function App() {
                   )}
                   <div className="count-row"><span>Cards observed</span><strong>{countState.observedCards}</strong></div>
                   <div className="count-row"><span>Penetration</span><strong>{(countState.deckPenetration * 100).toFixed(1)}%</strong></div>
+                  <div className="count-row"><span>Cards until cut card</span><strong>{shoePenetration.cardsUntilCutCard}</strong></div>
+                  {shoePenetration.cutCardReached && (
+                    <p className="coach-detailed">The configured cut-card penetration has been reached. No count-based entry or wager recommendation is inferred.</p>
+                  )}
                   <div className="count-row"><span>System status</span><strong>{COUNTING_SYSTEMS[countingSystem].status === 'implemented' ? 'Implemented' : 'Reference'}</strong></div>
+                  {deviationEvaluation && (
+                    <p className="coach-detailed"><strong>Playing deviations:</strong> {deviationEvaluation.message}</p>
+                  )}
                   <button type="button" className="coach-details" onClick={() => setShowCount((value) => !value)}>
                     {showCount ? 'Hide count' : 'Reveal count'}
                   </button>
@@ -566,15 +1162,46 @@ function App() {
 
               {strategyMode === 'mathematical-analysis' && evAnalysis && (
                 <div className="ev-panel">
-                  <div className="ev-heading"><span>Exact finite-deck foundation</span><strong>{evAnalysis.recommended.toUpperCase()}</strong></div>
+                  <div className="ev-heading">
+                    <span>Recursive finite-deck EV · per opening wager</span>
+                    <strong>
+                      {evAnalysis.unavailableActions.length > 0
+                        ? `BEST EVALUATED: ${evAnalysis.recommended.toUpperCase()}`
+                        : evAnalysis.recommended.toUpperCase()}
+                    </strong>
+                  </div>
                   {evAnalysis.actions.map((action) => (
                     <div className="ev-row" key={action.action}>
                       <span>{action.action.toUpperCase()}</span>
                       <strong>{(action.ev * 100).toFixed(2)}%</strong>
-                      <small>W {(action.distribution.win * 100).toFixed(1)} · L {(action.distribution.lose * 100).toFixed(1)} · P {(action.distribution.push * 100).toFixed(1)}</small>
+                      <small>
+                        {action.distributionUnit === 'expected-hand-counts'
+                          ? `Expected hand results · W ${action.distribution.win.toFixed(2)} · L ${action.distribution.lose.toFixed(2)} · P ${action.distribution.push.toFixed(2)}`
+                          : `W ${(action.distribution.win * 100).toFixed(1)} · L ${(action.distribution.lose * 100).toFixed(1)} · P ${(action.distribution.push * 100).toFixed(1)}`}
+                      </small>
                     </div>
                   ))}
+                  {evAnalysis.unavailableActions.length > 0 && (
+                    <p className="coach-detailed">
+                      Not calculated: {evAnalysis.unavailableActions.join(', ')}. These actions are excluded from the recommendation rather than assigned estimated values.
+                    </p>
+                  )}
                   <p className="coach-detailed">{evAnalysis.uncertainty}</p>
+                  {dealerRuleComparison.length > 0 && (
+                    <div className="removal-panel">
+                      <span>Dealer-rule sensitivity · same visible composition</span>
+                      {dealerRuleComparison.map((profile) => {
+                        const selected = profile.actions.find((action) => action.action === profile.recommended)
+                        return (
+                          <div className="ev-row" key={profile.rule}>
+                            <span>{profile.rule} · {profile.recommended}</span>
+                            <strong>{selected ? `${(selected.ev * 100).toFixed(2)}%` : 'N/A'}</strong>
+                          </div>
+                        )
+                      })}
+                      <small>This compares only dealer soft-17 behavior; it is not a full table-rule or house-edge comparison.</small>
+                    </div>
+                  )}
                   {removalEffects.length > 0 && (
                     <div className="removal-panel">
                       <span>Effect of removing one rank</span>
@@ -586,6 +1213,93 @@ function App() {
                       ))}
                     </div>
                   )}
+                  <div className="removal-panel">
+                    <span>Starting-hand composition EV</span>
+                    <label className="composition-table-upcard">
+                      Dealer upcard
+                      <select
+                        aria-label="Composition table dealer upcard"
+                        value={activeTableUpcard ?? ''}
+                        onChange={(event) => {
+                          const rank = compositionTableUpcards.find((candidate) => candidate === event.target.value)
+                          setCompositionTableUpcard(rank ?? null)
+                        }}
+                      >
+                        {!activeTableUpcard && <option value="">Choose upcard</option>}
+                        {compositionTableUpcards.map((rank) => (
+                          <option key={rank} value={rank}>{rank === 'T' ? '10' : rank}</option>
+                        ))}
+                      </select>
+                    </label>
+                    <small>
+                      Hard totals use one deterministic two-card example, shown with each row; pairs are listed separately. The table is conditional on this reconstructed shoe composition.
+                    </small>
+                    <div className="composition-table-controls">
+                      {(['hard', 'soft', 'pairs'] as const).map((family) => (
+                        <button
+                          key={family}
+                          type="button"
+                          className="composition-table-button"
+                          onClick={() => calculateCompositionTable(family)}
+                          disabled={!activeTableUpcard}
+                        >
+                          Calculate {family}
+                        </button>
+                      ))}
+                    </div>
+                    {compositionTableResult && compositionTableResult.key !== compositionTableKey && (
+                      <p className="coach-detailed">
+                        The visible shoe or table rules changed. Recalculate this table for the current composition.
+                      </p>
+                    )}
+                    {compositionTableResult?.key === compositionTableKey && (
+                      <>
+                        <small>
+                          Exact starting-hand EVs for the reconstructed pre-deal public composition against {compositionTableResult.table.dealerUpcard === 'T' ? '10' : compositionTableResult.table.dealerUpcard}, after dealer peek where applicable; per opening wager.
+                        </small>
+                        <div className="composition-table-grid">
+                          {compositionTableResult.table.rows.map((row) => {
+                            const analysis = row.analysis
+                            const best = analysis?.actions.find((action) => action.action === analysis.recommended)
+                            return (
+                              <div className="composition-table-row" key={row.label}>
+                                <span>
+                                  {row.label} ({row.startingCards.map((rank) => rank === 'T' ? '10' : rank).join('+')})
+                                </span>
+                                {analysis && best ? (
+                                  <>
+                                    <strong>
+                                      {analysis.unavailableActions.length > 0 ? 'Best evaluated: ' : ''}
+                                      {analysis.recommended.toUpperCase()} · {(best.ev * 100).toFixed(2)}%
+                                    </strong>
+                                    <small>
+                                      {analysis.actions.map((action) => (
+                                        `${action.action === 'stand'
+                                          ? 'St'
+                                          : action.action === 'split'
+                                            ? 'Sp'
+                                            : action.action === 'surrender'
+                                              ? 'Su'
+                                              : action.action === 'double'
+                                                ? 'D'
+                                                : 'H'} ${(action.ev * 100).toFixed(2)}%`
+                                      )).join(' · ')}
+                                      {analysis.unavailableActions.includes('split') ? ' · P N/A (solver limit)' : ''}
+                                    </small>
+                                  </>
+                                ) : (
+                                  <small>{row.unavailableReason ?? 'EV unavailable.'}</small>
+                                )}
+                              </div>
+                            )
+                          })}
+                        </div>
+                        <small>
+                          These are conditional action EVs, not an overall house-edge estimate. Pair rows show best evaluated action when split EV exceeds the exact solver budget.
+                        </small>
+                      </>
+                    )}
+                  </div>
                 </div>
               )}
             </div>
@@ -597,7 +1311,7 @@ function App() {
 
           <div className="session-stat">
             <span>Wager</span>
-            <strong>{formatMoney(table.stage === 'playing' || table.stage === 'insurance' ? currentBetCents : (table.hands[0]?.betCents ?? currentBetCents))}</strong>
+            <strong>{formatMoney(table.stage === 'playing' || table.stage === 'insurance' ? activeBetCents : (table.hands[0]?.betCents ?? currentBetCents))}</strong>
           </div>
           <div className="session-stat">
             <span>Hands</span>

@@ -2,9 +2,9 @@
 
 **Project:** Professional Blackjack Strategy and Advantage Play Trainer
 
-**Current date:** 2026-12-10
+**Current date:** 2026-12-17
 
-**Current phase:** Counting infrastructure completed; Step 9 has not been implemented
+**Current phase:** Steps 20-24 include empirical bootstrap charts, a seeded paired strategy-comparison simulator, source provenance, exact-EV reference vectors, and local performance baselines; broader validation and final architecture documentation remain pending
 
 **Runtime URL:** `http://127.0.0.1:5173/`
 
@@ -57,17 +57,45 @@ Includes:
 
 ### Step 9: Count-dependent playing deviations
 
-Status: **Not implemented**
+Status: **Foundation implemented; verified playable deviations not implemented**
 
 Do not implement Step 9 until the counting infrastructure and ledger corrections in this document are considered stable.
 
 Planned work includes verified Illustrious 18 and, if surrender is supported, Fab 4 indices, index threshold conventions, and count-adjusted explanations. No universal deviation table should be introduced.
 
-### Steps 10-26
+### Step 10: Insurance and even-money analysis
 
-Status: **Not implemented or not completed**
+Status: **Completed for the active one-deck S17, 3:2, 2:1 insurance rules**
 
-The later phases include insurance composition corrections, betting strategies, Kelly and bankroll management, risk of ruin, exact recursive EV, betting/removal analysis, table analysis, training modes, dashboards, Monte Carlo simulation, and final documentation.
+- Exact dealer-hole ten probability is calculated from observable remaining composition while keeping the hidden hole card unknown.
+- Insurance expected value is measured per side-bet unit as `3p - 1`; the break-even probability is exactly one third.
+- The Coach distinguishes a positive side-bet expected value from overall hand advantage and preserves basic strategy's normal decline guidance.
+- Ten-card composition is used directly rather than treating a Hi-Lo count as an exact substitute.
+- In card-count practice, hiding the count also hides the exact insurance probability and side-count recommendation.
+- Even-money value and variance are compared for a player natural against an ace. No gameplay action was added because the simulator does not expose a distinct even-money prompt.
+- Variants beyond the currently configured payout/rules remain unverified.
+
+### Step 11: Count-dependent betting strategies
+
+Status: **Safe policy foundation implemented; calibrated count/risk policies pending**
+
+Advantage-driven ramps, Kelly fractions, and risk-constrained recommendations require a validated overall advantage model; the current action EV engine is not sufficient. Do not infer a positive player edge from a positive true count. The current implementation is restricted to methods that do not require an edge estimate.
+
+Implemented in `src/game/strategy/bettingAnalysis.ts`:
+
+- Flat wagers and fixed fractions of simulated bankroll.
+- Configurable minimum and maximum wagers, bankroll affordability checks, and explicit no-legal-wager results.
+- Simulated-only policy panel showing bankroll, counts, suggested wager, constraints, and explicit unavailable player/house-edge estimates.
+- Count ramps, full/half/quarter Kelly, risk-constrained, and observation-only policies are listed as unavailable; they do not return a fabricated wager.
+- No loss-chasing behavior. The fixed-fraction calculation uses current bankroll only.
+
+This is deliberately not a calibrated advantage model. Kelly and count-dependent wagers remain disabled until a rule- and count-system-matched model is independently validated or properly simulated.
+
+### Steps 14-26
+
+Status: **Foundations implemented; exact split valuation is bounded, and full table-level analysis remains incomplete**
+
+The remaining phases include calibrated advantage-based betting, exact recursive EV, betting/removal analysis, table analysis, training modes, dashboards, validated Monte Carlo studies, and final documentation.
 
 ## Completed Implementation
 
@@ -367,26 +395,30 @@ No external AI API is used for recommendations or explanations.
 
 ## Current Step 9 Status
 
-### Not implemented
+### Foundation implemented; playable deviations pending rule-matched verification
 
-Step 9, count-dependent playing deviations, is not implemented.
+A rule-safe Step 9 foundation now exists in `src/game/strategy/countDeviations.ts`.
 
-This includes:
+Implemented safely:
 
-- Illustrious 18 verification and UI.
+- Versioned `Illustrious 18` reference metadata.
+- Six-deck S17 reference labeling; blackjack payout is explicitly marked unspecified.
+- Positive and negative true-count threshold comparison helpers.
+- Exact rule-profile gating against the active public table rules.
+- Coach messaging that no rule-matched deviation table is active.
+- Tests that prevent the canonical six-deck reference from being applied to the one-deck S17/DAS/3:2 table.
+
+Still not implemented:
+
+- Verified one-deck S17/DAS/3:2 Illustrious 18 thresholds.
 - Fab 4 verification and UI.
-- Count thresholds.
-- Threshold comparison conventions.
-- Positive and negative deviations.
+- Count-adjusted basic-strategy recommendations.
 - Surrender deviations.
 - Insurance and even-money composition deviations.
 - Splitting deviations.
-- Double/hit and double/stand deviations.
 - Risk-averse deviation alternatives.
 
-No count-adjusted action should be shown as a verified deviation until source, deck count, and rules are confirmed for the active one-deck S17/DAS configuration.
-
-The package contains an internal Hi-Lo deviation engine, but this project does not yet expose or validate it as a public Step 9 feature. It must not be connected until the ledger and public-state architecture are accepted as authoritative.
+No count-adjusted action is shown as verified because the canonical published Illustrious 18 set found for this step is described for a six-deck S17 reference context, while no complete independently verified one-deck S17/DAS/3:2 index set was found. The package's internal Hi-Lo deviation engine is not connected.
 
 ## Software Architecture
 
@@ -411,8 +443,13 @@ The package contains an internal Hi-Lo deviation engine, but this project does n
 - `src/game/strategy/cardCounting.ts`: legacy count-state helpers retained for compatibility and testing.
 - `src/game/strategy/exposedCardLedger.ts`: authoritative shared exposed-card ledger and derived count calculations.
 - `src/game/strategy/countingSystems.ts`: counting-system definitions and tag lookup.
-- `src/game/strategy/expectedValue.ts`: finite-deck EV, dealer probability, insurance probability, and removal effects.
+- `src/game/strategy/expectedValue.ts`: recursive finite-deck hit/stand/double EV, dealer outcomes, insurance probability, and removal effects.
+- `src/game/strategy/tableAnalysis.ts`: cut-card penetration and cards-until-shuffle analysis.
 - `src/game/strategy/explanations.ts`: deterministic recommendation text.
+- `src/game/strategy/countDeviations.ts`: rule-safe Step 9 reference registry, threshold conventions, and exact rule-profile gating.
+- `src/game/strategy/insuranceAnalysis.ts`: exact 2:1 insurance EV and even-money value/variance from observable card composition.
+- `src/game/strategy/bettingAnalysis.ts`: conservative flat/fixed-fraction bet recommendations and unavailable-policy guards.
+- `src/game/strategy/bankrollRisk.ts`: whole-round empirical discrete Kelly optimization and seeded bootstrap risk analysis.
 
 ### Tests
 
@@ -420,6 +457,10 @@ The package contains an internal Hi-Lo deviation engine, but this project does n
 - `src/game/strategy/strategy.test.ts`: basic strategy and public-state/count tests.
 - `src/game/strategy/phase6to8.test.ts`: EV/removal/counting-system tests.
 - `src/game/strategy/exposedCardLedger.test.ts`: ledger, shuffle, system switching, hole-card, split, suit, and zero/N/A regressions.
+- `src/game/strategy/countDeviations.test.ts`: rule-match gating and positive/negative threshold conventions.
+- `src/game/strategy/insuranceAnalysis.test.ts`: exact hidden-card probability, break-even, profitable insurance, and even-money variance tests.
+- `src/game/strategy/bettingAnalysis.test.ts`: flat/fraction sizing, limits, affordability, and disabled-policy tests.
+- `src/game/strategy/bankrollRisk.test.ts`: discrete Kelly, sample/assumption gates, repeatability, ruin definition, and invalid simulation requests.
 
 ## Important Mathematical Decisions
 
@@ -509,7 +550,11 @@ Known unresolved or incomplete issues:
 - Soft totals by conventional one-deck S17 chart.
 - Pair splitting by conventional one-deck S17/DAS chart.
 - Hit/stand/double/split action legality fallbacks.
-- Insurance decline recommendation under basic strategy.
+- Basic-strategy insurance baseline plus exact-composition insurance EV for the configured 2:1 payout.
+- Ten-card side-count/composition decision, one-third break-even handling, and even-money EV/variance comparison when the player has a natural against an ace.
+- Flat and fixed-fraction simulated betting with min/max/bankroll constraints.
+- Discrete-return empirical Kelly optimizer using realized whole-round outcomes, with full/half/quarter fractions and no coin-toss shortcut.
+- Seeded empirical-bootstrap bankroll risk estimates, with an explicit stationarity assumption, a minimum 30-round sample, configured session horizon, and ruin threshold.
 - Beginner/expert explanations based on the active table rules.
 - Hi-Lo running and true count.
 - Alternative tag counts for display and learning.
@@ -525,8 +570,10 @@ Known unresolved or incomplete issues:
 - Repeated-hit optimality.
 - Surrender EV.
 - Exact insurance composition EV under every dealer peek/payout/rule combination.
+- A separate even-money gameplay action; current logic is educational analysis only.
 - Full observable-deck exact EV claims.
-- Professional betting ramps and Kelly.
+- Calibrated count-dependent betting ramps and full/half/quarter Kelly.
+- Risk-constrained betting and observation-only rounds.
 - Simulation-based advantage estimates.
 - Training/exam decision accuracy.
 - Monte Carlo bankroll and risk analysis.
@@ -539,11 +586,18 @@ Known unresolved or incomplete issues:
 
 Latest verified results:
 
-- `npm test`: 37 tests passed across 4 test files.
+- `npm test -- --pool=forks --maxWorkers=1`: 95 tests passed across 10 test files, including deterministic paired simulation, exam grading, progress persistence, independent mixed-shoe S17/H17 references, and peek-conditioned table checks.
 - `npm run build`: production build passed.
 - `npm run lint`: passed with no warnings.
 - `npm audit`: 0 vulnerabilities.
 - Live desktop browser: table and Coach render.
+- Browser smoke test: completed 30 rounds, opted into the empirical-sample assumption, and verified flat/fixed-fraction risk estimates render with the selected policy.
+- Browser smoke test: Mathematical Analysis rendered recursive action EV, S17/H17 sensitivity, and per-rank removal effects without runtime errors.
+- Browser smoke test: on-demand starting-hand EV table rendered canonical hard starting-card compositions and per-action values for a selected upcard.
+- Browser smoke test: Exam mode displays progress and hides recommendation text and highlighted action buttons; the previous mode was restored after the check.
+- Browser smoke test: completed 30 rounds, enabled the exploratory sample assumption, and verified the empirical bootstrap trajectory and profit-distribution charts render.
+- Browser smoke test: strategy comparison control runs paired Basic Strategy and Hit-below-17 policies using the same displayed seed, shoe count, rules, and opening wager.
+- Responsive accessibility smoke test: Coach and chart data tables remain available at 390px, with no horizontal page overflow.
 - Live mobile browser: no horizontal overflow in tested viewports.
 - Live system-switch browser check: Hi-Lo/KO switching preserves the same observed-card count and no maximum-update-depth loop remained in the latest check.
 
@@ -553,11 +607,20 @@ Test files:
 - `src/game/strategy/strategy.test.ts`
 - `src/game/strategy/phase6to8.test.ts`
 - `src/game/strategy/exposedCardLedger.test.ts`
+- `src/game/strategy/countDeviations.test.ts`
+- `src/game/strategy/insuranceAnalysis.test.ts`
+- `src/game/strategy/bettingAnalysis.test.ts`
+- `src/game/strategy/bankrollRisk.test.ts`
+- `src/game/strategy/trainingProgress.test.ts`
+- `src/game/simulation/strategyComparison.test.ts`
 
 Major tested scenarios include:
 
 - Initial 52-card shoe.
 - Stand-on-17 and 3:2 configuration.
+- Recursive hit continuation, legal one-card double valuation, and dealer probability normalization.
+- Dealer-peek conditioning against ace/ten upcards, 3:2 natural payout/push, and late-surrender rule gating.
+- S17/H17 sensitivity, rank-removal effects, and cut-card penetration thresholds.
 - Hidden hole card masking.
 - Natural blackjack payout.
 - Insurance payout.
@@ -572,6 +635,8 @@ Major tested scenarios include:
 - Physical card-ID reuse after reset.
 - Split-card duplicate observation prevention.
 - Previous-round composition subtraction.
+- Exam decision grading, legal-action gating, insurance-decline mapping, streak tracking, and validated local progress persistence.
+- Seeded reproducibility, paired-shoe strategy comparison, rule metadata, progress completion, outcome accounting, and input validation.
 
 Browser UI tests are not yet a fully automated suite. Browser verification was performed manually or by scripted Playwright-style interactions where available.
 
@@ -589,56 +654,81 @@ Do not begin without completing these prerequisites:
 6. Add positive and negative deviation tests.
 7. Add insurance and even-money composition logic only if separately verified.
 
-### Steps 10-13: Betting and bankroll risk
+### Steps 10-11: Insurance and simulated betting
 
-- Insurance composition analysis.
-- Betting policy module.
-- Kelly and fractional Kelly.
-- Bankroll constraints.
-- Risk of ruin and drawdown analysis.
-- Session and long-run risk distinctions.
+- Step 10 exact insurance and even-money educational analysis is implemented for the current one-deck rules. Other rule/payout variations remain unvalidated.
+- Step 11 supports flat and fixed-fraction betting with configurable min/max constraints. Player/house advantage remains explicitly unavailable; count ramps, Kelly variants, risk-constrained policies, and observation-only rounds remain disabled.
+- Next: obtain or generate a validated overall advantage model using the actual active rules and count system, then add a properly calibrated simulation with uncertainty before enabling advantage-based wagers.
+
+### Steps 12-13: Bankroll management and risk
+
+- Whole-round outcomes record net profit, opening wager, and final total amount wagered. Splits, doubles, naturals, and insurance are represented in the observed aggregate return (including their realized correlation). Return per unit actually wagered uses aggregate net profit divided by aggregate total stakes; the bankroll model separately uses return per opening wager.
+- Kelly is numerically optimized over the empirical discrete round-return sample using expected logarithmic growth; full, half, and quarter Kelly are educational readouts only and are not connected to active betting.
+- Risk projections use the selected flat or fixed-fraction sizing method, configured min/max wager limits, and seeded bootstrap resampling of completed rounds. Fixed-fraction wagers scale with the evolving simulated bankroll and are capped by the table maximum. They report expected profit per 100 rounds at the current opening wager, return on actual total stakes, variance and standard deviation per opening wager, loss/target/ruin probabilities, maximum drawdown, log growth, bankroll percentiles, Wilson 95% Monte Carlo intervals, and N-zero when defined.
+- Ruin is explicitly defined as bankroll falling below the next required wager during the selected session horizon: the minimum wager for fixed-fraction sizing, or the greater of the minimum and selected flat wager for flat sizing.
+- Estimates require at least 30 completed rounds and explicit opt-in to a representative/stationary-sample assumption. The UI labels these as exploratory empirical bootstrap estimates, not calibrated forecasts.
+- SCORE is not reported because the app has no validated advantage/variance model for that metric. Long-run risk is not inferred from a short simulated session.
+- Still pending: a sufficiently large, rule-matched, independently validated or properly calibrated outcome model; shoe/count correlation and changing player choices mean observed rounds may not be independent or stationary. The bootstrap does not resample whole shoes. No empirical Kelly estimate may drive live wager sizing.
 
 ### Steps 14-16: Full EV and deck analysis
 
-- Recursive hit/stand EV.
-- Recursive double, split, and resplit EV.
-- Surrender EV.
-- Dealer outcome validation.
-- Monte Carlo confidence bounds where exact enumeration is too expensive.
-- Public deck-composition optimization.
-- Removal table implementation.
-- Table-rule comparison and penetration/back-counting tools.
+Status: **Core exact foundation, bounded split-round recursion, and on-demand starting-hand EV columns implemented; full-round table analysis remains pending**
+
+- Hit EV now recursively compares hit/stand continuations on the public finite-deck composition; double is exact for a legal one-card double.
+- The unknown dealer hole card is represented as a posterior distribution. During active play against an ace/ten upcard, the posterior excludes dealer blackjack after the simulator's peek; visible player draws update the posterior without revealing the hole card.
+- Dealer outcome distributions are checked for total probability 1. Player natural EV uses the configured 3:2 payout and pushes against dealer blackjack.
+- Late surrender is modeled at -0.5 units only when the rule is enabled and after a no-blackjack peek. It remains disabled by the active simulator rules.
+- Mathematical Analysis compares S17/H17 for the same visible composition, displays exact one-rank removal effects, and reports cards until the configured cut card.
+- Split EV now recursively models finite-deck split draws, resplits, legal DAS, split-depth restrictions, split-ace completion rules, and ordinary (non-natural) split 21 settlement. Split outcome distributions are labeled as expected hand counts, while EV is per opening wager.
+- Exact split analysis is capped at 1,000 memoized states to bound large one-deck searches. A representative full-shoe 8-vs-6 split case took about 429 ms for the focused test under this cap in the local environment; the previous 5,000-state cap took about 598 ms. This end-to-end test timing includes normal action valuation and is not a solver-only benchmark.
+- If the state limit is reached, split is explicitly excluded from the recommendation rather than replaced with an approximation. The representative full-shoe case still reaches the cap; exact output is therefore currently limited to compact compositions.
+- Focused test vectors now cover DAS enabled/disabled, split-depth restrictions, resplitting aces, split-ace hit restrictions, finite-deck split outcomes, and ordinary 1:1 settlement of split 21s.
+- `analyzeCompositionTable` now produces conditional hard-total (5-20), soft-total (13-20), or pair (2-A) EV columns for a selected dealer upcard and one pre-deal composition. Hard totals use one deterministic two-card example, shown with each row; pair hands are a separate family. It removes the hypothetical upcard and starting hand before calculating EV, conditions on the peek at play time, and marks impossible starting states with an explicit reason.
+- `compositionBeforeCurrentDeal` reconstructs that pre-deal composition from the observed shoe by restoring visible cards from the current round while retaining prior-round exposed-card removal.
+- Mathematical Analysis exposes the three tables on demand and lets the user choose any dealer upcard. The UI presents EV per opening wager and labels recommendations as best evaluated when split EV exceeds the 1,000-state limit.
+- Table generation shares recursive hit memoization for rows with the same dealer upcard. Browser verification confirmed the hard table renders and pair rows report capped split EV as unavailable.
+- An independent finite-shoe enumeration for a mixed-rank Hard 12 versus dealer 6 now validates all stand/hit/double values under both S17 and H17. Expected EVs (stand, hit, double) are `-131/504`, `-1061/3780`, `-1061/1890` for S17 and `-163/756`, `-2147/7560`, `-2147/3780` for H17.
+- These references exposed and fixed a soft-ace classification bug: after an ace had been reduced to one, a hard total could still be labeled soft. Totals and softness are now derived consistently from the low total and ace count, including dealer draws and player continuations.
+- Other deterministic references cover hard 20 against a fixed dealer 17 (stand +1, hit -1, double -2), ace/ten-upcard peek conditioning, and exact late-surrender value and gating. Peek-conditioning comparison tests also verify the pre-peek and active-play stages separately; those stage comparisons are behavioral checks rather than independent EV oracles.
+- Validation remains incomplete for every generated table row and split EV. Add broader independently generated compositions and rule profiles before treating the tables as generally certified.
+- Strategy EV validation: 32 focused tests passed. Latest full suite: 95 tests across 10 files; production build, lint, and dependency audit pass.
+- Still pending: validation of every generated table column against independent reference data, more split/resplit validation and optimization, full-round initial-deal EV and house-edge analysis, back-counting entry analysis, and Monte Carlo intervals for cases where exact enumeration is too large.
+- Current EV calculations are limited to the configured one-deck rank composition. No house edge or count-based betting advantage is inferred from this action analysis.
 
 ### Steps 17-19: Training modes and statistics
 
-- Classic mode remains unassisted.
-- Basic and composition modes.
-- Count-practice mode.
-- Advantage-play mode.
-- Professional mode.
-- Mathematical analysis mode.
-- Exam mode.
-- Training accuracy and EV-loss statistics.
-- Learning persistence.
+- Existing modes: Classic (unassisted), Basic Strategy, Composition, Card Counting, and Mathematical Analysis.
+- Exam mode now hides recommendations/highlights and grades legal play and insurance decisions against the existing basic-strategy recommendation. Decisions whose recommended action is unavailable are explicitly not scored.
+- Accuracy, correct/answered counts, current streak, and best streak are saved in versioned browser-local storage; the user can reset exam progress. Only aggregate progress is retained, not hands, cards, or bankroll data.
+- Accuracy is action agreement, not hand outcome. EV-loss scoring remains deferred until the action-value model and table families receive broader independent validation; no EV-loss estimate is fabricated.
+- Still pending: independent validation of the full basic-strategy chart, richer training analytics, and validated advantage-play/professional workflows.
 
 ### Steps 20-21: Monte Carlo and UI
 
-- Seeded simulation laboratory.
-- Strategy comparison.
-- Profit distributions and trajectories.
-- Drawdown and risk calculations.
-- Statistical confidence intervals.
-- Optional charts and progressive panels.
-- Complete UI accessibility review.
+- Steps 12-13 provide seeded whole-round bootstrap risk estimates and Monte Carlo sampling intervals; those empirical projections remain separate from the seeded deal simulator below.
+- A comparison runner now replays identical deterministic seeded one-deck shoe sequences for two play policies: the app's existing Basic Strategy chart and a deliberately simple Hit-below-17 reference. Both use the same opening wager (the UI allows $10-$500), S17, 3:2, DAS, no surrender, four-hand limit, and 75% cut-card shuffle.
+- The runner uses actual engine dealing, splits, doubles, dealer play, and settlement. A user-selected 32-bit seed and 30-5,000 shoe range support reproducibility and bounded runs.
+- Results include played rounds/hands, net profit, total stakes, per-round return on opening wager, return on actual total stakes, and approximate 95% confidence intervals clustered by full shoe. The paired difference is calculated from per-shoe average returns, with a paired shoe-cluster confidence interval.
+- The Math Analysis panel exposes a UI range of 30-500 shoes, seed, progress, both policy summaries, and paired-difference results. The runner validates 30-5,000 shoes. It labels the model/rules and warns that confidence intervals are approximate Monte Carlo uncertainty, not EV proofs or forecasts. Insurance is declined for both policies.
+- The bootstrap now reports per-round P5/P50/P95 bankroll trajectories and a binned distribution of final session profit, generated from the same seeded resampling paths as the risk metrics.
+- The Coach renders both results as SVG charts with descriptive accessible names, text summaries, and expandable HTML data tables. Chart data has been manually verified in the browser.
+- Keyboard focus indicators, reduced-motion handling, and responsive availability of the Coach on narrower screens were added as focused accessibility improvements.
+- Strategy simulation still has limitations: the Basic Strategy chart has documented validation gaps; the comparison covers only these two policies and the listed rules; no side-bets, count-based play deviations, bankroll constraints, or calibrated advantage model are included. Results depend on the specified simulator mechanics and seed.
+- The engine's random source is temporarily scoped to a private seeded generator during each synchronous simulation operation and restored in `finally`; engine and shoe-shuffle streams are independent so the production game's random sequence is not consumed and paired shoe order remains aligned.
+- Bootstrap charts remain empirical projections of observed user rounds; they are separate from the independent seeded blackjack comparison and require an accepted stationary-sample assumption.
+- Still pending: additional independently validated policies/rules, richer uncertainty analysis, full accessibility review, and broader browser automation. Do not treat Monte Carlo outcomes as exact expected values or a prediction of future play.
 
 ### Steps 22-26: Architecture and documentation completion
 
-- Add missing dedicated modules for deviations, betting, bankroll, risk, simulation, training, and deck analysis.
-- Add independently verified data provenance.
-- Add test vectors and reference-table results.
-- Add performance benchmarks.
-- Complete remaining known limitations.
-- Provide final end-state documentation.
+- Dedicated modules now exist for count-deviation gating, insurance, betting, bankroll risk, and cut-card/table analysis.
+- Simulation and training modules now exist; further separation into dedicated modules remains optional and should follow concrete needs.
+- Step 22 complete: `docs/DATA_PROVENANCE.md` records external basic-strategy references, the existing count-system attributions, the reference-only Illustrious 18 metadata, consultation dates where available, rule scope, and explicit verification limits.
+- The provenance ledger distinguishes externally sourced charts, incomplete bibliographic attributions, and project-generated exact-enumeration values. No chart is presented as fully certified.
+- Step 23 complete: `docs/VALIDATION_VECTORS.md` documents the independently enumerable hard-20 and mixed-rank hard-12 EV references and describes the split-21 test as a settlement-only fixture, not an independent EV reference. These selected vectors do not certify every generated row.
+- Step 24 complete: `src/game/strategy/expectedValue.bench.ts` adds opt-in Vitest baselines for observable action EV, compact hard-hand table generation, and exact compact split recursion. Run with `npm run bench:ev -- --reporter=verbose`.
+- Initial local means on Node 23.11.0 / Vitest 5.1.2 / Apple M2: hard-16 action EV 0.1151 ms; compact hard table 1.0675 ms; compact split-8 recursion 0.3251 ms. The inputs and caveats are in `docs/PERFORMANCE_BASELINES.md`; these are machine-specific warm-cache measurements, not CI thresholds.
+- Validation after Steps 22-24: 95 tests pass across 10 files; production build, lint, dependency audit (0 vulnerabilities), and the dedicated EV benchmark pass.
+- Still pending: complete known-limitations review and architecture documentation (Step 25), followed by final end-state documentation (Step 26).
 
 ## Data and Source Guidance
 
@@ -690,6 +780,14 @@ At this repository state:
 - System switching is non-destructive.
 - Shuffle and reset events are declared and subscribed in React.
 - Count visibility is persistent and defaulted for counting modes.
-- A finite-deck stand/hit/double/removal foundation exists.
-- Step 9 count deviations are intentionally not implemented.
-- The next development work should begin with verified Step 9 index data and not with another counting-system tag implementation.
+- A recursively exact finite-deck hit/stand/double analyzer, dealer-peek conditioning, S17/H17 sensitivity, removal effects, and cut-card reporting now exist.
+- Split/resplit is now included when exact recursion completes within its state budget; otherwise it is explicitly marked unavailable. Split EV result counts are not presented as single-hand probabilities.
+- Step 10 composition-aware insurance/even-money analysis and Step 11 safe flat/fixed-fraction bet sizing exist.
+- Count-dependent, Kelly, and risk-constrained bets remain disabled because no calibrated player-edge/outcome model exists yet.
+- Steps 12-13 now include session-only whole-round outcome collection, an educational empirical Kelly optimizer, and reproducible bootstrapped risk analysis. Risk metrics remain gated behind 30 observations and user acceptance of the stationarity assumption.
+- The risk model is based on the user's actual simulated rounds/actions and is not a validated general blackjack distribution; SCORE and long-run claims are intentionally omitted.
+- Steps 17-19 include basic-strategy exam accuracy and browser-local progress persistence. Steps 20-21 include a seeded paired comparison of the existing Basic Strategy policy and Hit-below-17 reference, plus distinct empirical bootstrap charts.
+- Next: expand independent simulator validation and add only appropriately documented policies/rule variations; continue broad independent EV validation before EV-loss training. Do not infer exact EV or overall house edge from Monte Carlo comparison results.
+- A rule-safe Step 9 deviation foundation exists, with the canonical Illustrious 18 set retained only as reference metadata.
+- The Coach does not apply the six-deck reference set to the active one-deck S17/DAS/3:2 table.
+- Verified one-deck count deviations remain not implemented until rule-matched index data is obtained or independently generated and validated.

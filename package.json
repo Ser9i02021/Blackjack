@@ -7,6 +7,7 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "test": "vitest run",
+    "bench:ev": "vitest bench src/game/strategy/expectedValue.bench.ts",
     "lint": "oxlint",
     "preview": "vite preview"
   },

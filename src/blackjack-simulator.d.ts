@@ -46,13 +46,18 @@ declare module '@blackjacktrainer/blackjack-simulator' {
   interface EngineHand {
     allowDouble: boolean
     allowSplit: boolean
+    allowSurrender: boolean
     betAmount: number
     blackjack: boolean
     busted: boolean
     cardTotal: number
     cards: EngineCard[]
+    fromAceSplit: boolean
+    fromSplit: boolean
+    hasAces: boolean
     id: string
     isSoft: boolean
+    splitCount: number
   }
 
   interface EnginePlayer {

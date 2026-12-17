@@ -12,21 +12,41 @@ export interface OutcomeDistribution {
 }
 
 export interface ActionEV {
-  action: 'hit' | 'stand' | 'double'
+  action: 'hit' | 'stand' | 'double' | 'split' | 'surrender'
   ev: number
   distribution: OutcomeDistribution
-  exact: boolean
+  exact: true
   uncertainty: string
+  distributionUnit?: 'expected-hand-counts'
 }
 
 export interface EVAnalysis {
   method: 'exact-finite-deck'
-  recommended: 'hit' | 'stand' | 'double'
+  recommended: 'hit' | 'stand' | 'double' | 'split' | 'surrender'
   actions: ActionEV[]
+  unavailableActions: Array<'split' | 'surrender'>
   uncertainty: string
 }
 
+export type StartingHandFamily = 'hard' | 'soft' | 'pairs'
+
+export interface CompositionEVTableRow {
+  label: string
+  startingCards: [CardRank, CardRank]
+  analysis: EVAnalysis | null
+  unavailableReason: string | null
+}
+
+export interface CompositionEVTable {
+  family: StartingHandFamily
+  dealerUpcard: CardRank
+  rows: CompositionEVTableRow[]
+}
+
 const RANKS: CardRank[] = ['A', '2', '3', '4', '5', '6', '7', '8', '9', 'T']
+const MAX_SPLIT_ANALYSIS_STATES = 1_000
+
+class SplitAnalysisLimitError extends Error {}
 
 function normalizeRank(rank: string): CardRank {
   if (rank === 'A') return 'A'
@@ -66,6 +86,24 @@ export function composeRemainingDeck(publicState: PublicGameState): number[] {
   return composition
 }
 
+export function compositionBeforeCurrentDeal(publicState: PublicGameState): number[] {
+  const composition = composeRemainingDeck(publicState)
+  const visibleCards = [
+    ...publicState.dealerCardsVisible,
+    ...publicState.hands.flatMap((hand) => hand.cards
+      .filter((card) => card.faceUp)
+      .map((card) => ({ id: card.id, rank: card.rank, suit: card.suit }))),
+  ]
+  const restored = new Set<string>()
+  for (const card of visibleCards) {
+    if (!card.rank || restored.has(card.id)) continue
+    restored.add(card.id)
+    const rank = normalizeRank(card.rank)
+    composition[RANKS.indexOf(rank)] += 1
+  }
+  return composition
+}
+
 function handState(hand: HandView) {
   let low = 0
   let aces = 0
@@ -83,9 +121,9 @@ function handState(hand: HandView) {
   return { low, high, aces }
 }
 
-function totalAndSoft(low: number, high: number, aces: number): { total: number; soft: boolean } {
-  const highAvailable = aces > 0 && high <= 21
-  const total = highAvailable ? high : low
+function totalAndSoft(low: number, aces: number): { total: number; soft: boolean } {
+  const highAvailable = aces > 0 && low + 10 <= 21
+  const total = highAvailable ? low + 10 : low
   return { total, soft: highAvailable }
 }
 
@@ -100,30 +138,86 @@ function probability(composition: number[], rankIndex: number): number {
   return total > 0 ? composition[rankIndex] / total : 0
 }
 
+function initialHolePosterior(
+  composition: number[],
+  upcard: CardRank,
+  dealerPeeked: boolean,
+): number[] {
+  const posterior = [...composition]
+  if (dealerPeeked && upcard === 'A') posterior[RANKS.indexOf('T')] = 0
+  if (dealerPeeked && upcard === 'T') posterior[RANKS.indexOf('A')] = 0
+
+  const total = posterior.reduce((sum, count) => sum + count, 0)
+  if (total <= 0) throw new RangeError('No dealer hole-card outcomes remain for this public state.')
+  return posterior.map((count) => count / total)
+}
+
+interface PlayerDrawBranch {
+  rankIndex: number
+  probability: number
+  composition: number[]
+  holePosterior: number[]
+}
+
+function playerDrawBranches(composition: number[], holePosterior: number[]): PlayerDrawBranch[] {
+  const totalCards = composition.reduce((sum, count) => sum + count, 0)
+  const playerCards = totalCards - 1
+  if (playerCards <= 0) return []
+
+  const branches: PlayerDrawBranch[] = []
+  for (let rankIndex = 0; rankIndex < RANKS.length; rankIndex += 1) {
+    let branchProbability = 0
+    const unnormalizedPosterior = holePosterior.map((holeProbability, holeIndex) => {
+      const available = composition[rankIndex] - (rankIndex === holeIndex ? 1 : 0)
+      const weight = holeProbability * Math.max(0, available) / playerCards
+      branchProbability += weight
+      return weight
+    })
+    if (branchProbability <= 0) continue
+
+    branches.push({
+      rankIndex,
+      probability: branchProbability,
+      composition: drawRank(composition, rankIndex),
+      holePosterior: unnormalizedPosterior.map((weight) => weight / branchProbability),
+    })
+  }
+  return branches
+}
+
 interface DealerDistribution {
   bust: number
+  blackjack: number
   totals: Record<number, number>
 }
 
 const dealerMemo = new Map<string, DealerDistribution>()
+
+export interface DealerOutcomeAnalysis extends DealerDistribution {
+  totalProbability: number
+}
 
 function mergeDealer(a: DealerDistribution, weight: number): DealerDistribution {
   const totals: Record<number, number> = {}
   for (const [total, probabilityValue] of Object.entries(a.totals)) {
     totals[Number(total)] = (totals[Number(total)] ?? 0) + probabilityValue * weight
   }
-  return { bust: a.bust * weight, totals }
+  return { bust: a.bust * weight, blackjack: a.blackjack * weight, totals }
 }
 
-function dealerDistribution(composition: number[], upcardRank: CardRank): DealerDistribution {
-  const key = `${composition.join(',')}|${upcardRank}`
+function dealerDistribution(
+  composition: number[],
+  upcardRank: CardRank,
+  hitSoft17: boolean,
+): DealerDistribution {
+  const key = `${composition.join(',')}|${upcardRank}|${hitSoft17}`
   const cached = dealerMemo.get(key)
   if (cached) return cached
 
   const up = rankValue(upcardRank)
   const upAces = upcardRank === 'A' ? 1 : 0
   const upLow = upcardRank === 'A' ? 1 : up
-  const result: DealerDistribution = { bust: 0, totals: {} }
+  const result: DealerDistribution = { bust: 0, blackjack: 0, totals: {} }
 
   for (let holeIndex = 0; holeIndex < RANKS.length; holeIndex += 1) {
     const holeWeight = probability(composition, holeIndex)
@@ -134,15 +228,14 @@ function dealerDistribution(composition: number[], upcardRank: CardRank): Dealer
     const holeAces = holeRank === 'A' ? 1 : 0
     const low = upLow + (holeRank === 'A' ? 1 : holeValue)
     const aces = upAces + holeAces
-    const high = aces > 0 && low + 10 <= 21 ? low + 10 : low
     const afterHole = drawRank(composition, holeIndex)
 
     if ((upcardRank === 'A' && holeRank === 'T') || (upcardRank === 'T' && holeRank === 'A')) {
-      result.totals[21] = (result.totals[21] ?? 0) + holeWeight
+      result.blackjack += holeWeight
       continue
     }
 
-    const draw = dealerDraw(afterHole, low, high, aces)
+    const draw = dealerDraw(afterHole, low, aces, hitSoft17)
     const merged = mergeDealer(draw, holeWeight)
     result.bust += merged.bust
     for (const [total, probabilityValue] of Object.entries(merged.totals)) {
@@ -150,54 +243,110 @@ function dealerDistribution(composition: number[], upcardRank: CardRank): Dealer
     }
   }
 
+  const totalProbability = result.bust + result.blackjack +
+    Object.values(result.totals).reduce((sum, value) => sum + value, 0)
+  if (Math.abs(totalProbability - 1) > 1e-10) {
+    throw new Error(`Dealer outcome probabilities must sum to one; got ${totalProbability}.`)
+  }
+
   dealerMemo.set(key, result)
   return result
 }
 
-function dealerDraw(composition: number[], low: number, high: number, aces: number): DealerDistribution {
-  const key = `${composition.join(',')}|${low}|${aces}`
+function dealerDistributionGivenHole(
+  composition: number[],
+  upcardRank: CardRank,
+  holePosterior: number[],
+  hitSoft17: boolean,
+): DealerDistribution {
+  const key = `${composition.join(',')}|${upcardRank}|${holePosterior.map((value) => value.toPrecision(14)).join(',')}|${hitSoft17}`
   const cached = dealerMemo.get(key)
   if (cached) return cached
 
-  const state = totalAndSoft(low, high, aces)
-  if (state.total > 21) {
-    const result = { bust: 1, totals: {} }
-    dealerMemo.set(key, result)
-    return result
-  }
-  if (state.total >= 17) {
-    if (state.total === 17 && state.soft) {
-      // S17: stand on all soft 17 totals.
-    } else {
-      const result = { bust: 0, totals: { [state.total]: 1 } }
-      dealerMemo.set(key, result)
-      return result
+  const up = rankValue(upcardRank)
+  const upAces = upcardRank === 'A' ? 1 : 0
+  const upLow = upcardRank === 'A' ? 1 : up
+  const result: DealerDistribution = { bust: 0, blackjack: 0, totals: {} }
+
+  for (let holeIndex = 0; holeIndex < RANKS.length; holeIndex += 1) {
+    const holeWeight = holePosterior[holeIndex] ?? 0
+    if (holeWeight <= 0) continue
+
+    const holeRank = RANKS[holeIndex]
+    const holeAces = holeRank === 'A' ? 1 : 0
+    const holeValue = rankValue(holeRank)
+    const low = upLow + (holeRank === 'A' ? 1 : holeValue)
+    const aces = upAces + holeAces
+    if (composition[holeIndex] <= 0) {
+      throw new RangeError('The dealer hole-card posterior is inconsistent with remaining composition.')
+    }
+    const afterHole = drawRank(composition, holeIndex)
+    if ((upcardRank === 'A' && holeRank === 'T') || (upcardRank === 'T' && holeRank === 'A')) {
+      result.blackjack += holeWeight
+      continue
+    }
+
+    const dealer = dealerDraw(afterHole, low, aces, hitSoft17)
+    result.bust += dealer.bust * holeWeight
+    result.blackjack += dealer.blackjack * holeWeight
+    for (const [total, probabilityValue] of Object.entries(dealer.totals)) {
+      result.totals[Number(total)] = (result.totals[Number(total)] ?? 0) + probabilityValue * holeWeight
     }
   }
 
-  if (state.total === 17 && state.soft) {
-    const result = { bust: 0, totals: { [17]: 1 } }
+  const totalProbability = result.bust + result.blackjack +
+    Object.values(result.totals).reduce((sum, value) => sum + value, 0)
+  if (Math.abs(totalProbability - 1) > 1e-10) {
+    throw new Error(`Conditional dealer outcome probabilities must sum to one; got ${totalProbability}.`)
+  }
+  dealerMemo.set(key, result)
+  return result
+}
+
+function dealerDraw(
+  composition: number[],
+  low: number,
+  aces: number,
+  hitSoft17: boolean,
+): DealerDistribution {
+  const key = `${composition.join(',')}|${low}|${aces}|${hitSoft17}`
+  const cached = dealerMemo.get(key)
+  if (cached) return cached
+
+  const state = totalAndSoft(low, aces)
+  if (state.total > 21) {
+    const result = { bust: 1, blackjack: 0, totals: {} }
+    dealerMemo.set(key, result)
+    return result
+  }
+  if (state.total > 17 || (state.total === 17 && (!state.soft || !hitSoft17))) {
+    const result = { bust: 0, blackjack: 0, totals: { [state.total]: 1 } }
     dealerMemo.set(key, result)
     return result
   }
 
   const totalCards = composition.reduce((sum, count) => sum + count, 0)
   if (totalCards === 0) {
-    const result = { bust: 0, totals: { [state.total]: 1 } }
+    const result = { bust: 0, blackjack: 0, totals: { [state.total]: 1 } }
     dealerMemo.set(key, result)
     return result
   }
 
-  const result: DealerDistribution = { bust: 0, totals: {} }
+  const result: DealerDistribution = { bust: 0, blackjack: 0, totals: {} }
   for (let rankIndex = 0; rankIndex < RANKS.length; rankIndex += 1) {
     const weight = probability(composition, rankIndex)
     if (weight <= 0) continue
     const rank = RANKS[rankIndex]
     const nextAces = aces + (rank === 'A' ? 1 : 0)
     const nextLow = low + (rank === 'A' ? 1 : rankValue(rank))
-    const nextHigh = nextAces > 0 && nextLow + 10 <= 21 ? nextLow + 10 : nextLow
-    const next = dealerDraw(drawRank(composition, rankIndex), nextLow, nextHigh, nextAces)
+    const next = dealerDraw(
+      drawRank(composition, rankIndex),
+      nextLow,
+      nextAces,
+      hitSoft17,
+    )
     result.bust += next.bust * weight
+    result.blackjack += next.blackjack * weight
     for (const [total, probabilityValue] of Object.entries(next.totals)) {
       result.totals[Number(total)] = (result.totals[Number(total)] ?? 0) + probabilityValue * weight
     }
@@ -209,14 +358,13 @@ function dealerDraw(composition: number[], low: number, high: number, aces: numb
 
 function outcomeAgainstDealer(playerTotal: number, dealer: DealerDistribution): OutcomeDistribution {
   let win = 0
-  let lose = 0
+  let lose = dealer.blackjack
   let push = 0
 
   if (playerTotal > 21) {
     return { win: 0, lose: 1, push: 0, bust: 1, ev: -1 }
   }
 
-  lose += dealer.bust === 0 ? 0 : 0
   win += dealer.bust
   for (const [dealerTotalText, probabilityValue] of Object.entries(dealer.totals)) {
     const dealerTotal = Number(dealerTotalText)
@@ -242,19 +390,201 @@ export function insuranceProbability(publicState: PublicGameState): number {
   return remaining > 0 ? tenValueCount / remaining : 0
 }
 
+export function analyzeDealerOutcomes(publicState: PublicGameState): DealerOutcomeAnalysis | null {
+  const upcard = publicState.dealerUpcard?.rank
+  if (!upcard) return null
+  const distribution = dealerDistribution(
+    composeRemainingDeck(publicState),
+    normalizeRank(upcard),
+    publicState.rules.hitSoft17,
+  )
+  const totalProbability = distribution.bust + distribution.blackjack +
+    Object.values(distribution.totals).reduce((sum, value) => sum + value, 0)
+  return { ...distribution, totalProbability }
+}
+
+export function compareDealerRules(publicState: PublicGameState, hand: HandView) {
+  const composition = composeRemainingDeck(publicState)
+  return ([false, true] as const).map((hitSoft17) => {
+    const profileState: PublicGameState = {
+      ...publicState,
+      rules: { ...publicState.rules, hitSoft17 },
+    }
+    const analysis = analyzeComposition(composition, profileState, hand)
+    return {
+      rule: hitSoft17 ? 'H17' as const : 'S17' as const,
+      recommended: analysis.recommended,
+      actions: analysis.actions,
+    }
+  })
+}
+
 export function analyzeObservableActions(publicState: PublicGameState, hand: HandView): EVAnalysis {
   const composition = composeRemainingDeck(publicState)
   return analyzeComposition(composition, publicState, hand)
 }
 
-export function analyzeComposition(composition: number[], publicState: PublicGameState, hand: HandView): EVAnalysis {
-  if (hand.cards.length !== 2) {
+export function analyzeCompositionTable(
+  preDealComposition: number[],
+  publicState: PublicGameState,
+  family: StartingHandFamily,
+  dealerUpcardOverride?: string,
+): CompositionEVTable {
+  if (
+    preDealComposition.length !== RANKS.length ||
+    preDealComposition.some((count) => !Number.isSafeInteger(count) || count < 0) ||
+    preDealComposition.reduce((sum, count) => sum + count, 0) === 0
+  ) {
+    throw new RangeError('Pre-deal composition must contain ten non-negative rank counts and at least one card.')
+  }
+  const upcardText = dealerUpcardOverride ?? publicState.dealerUpcard?.rank
+  if (!upcardText) throw new RangeError('A dealer upcard is required to calculate a starting-hand table.')
+  const upcard = normalizeRank(upcardText)
+  const candidates = startingHands(family)
+  const tableState: PublicGameState = {
+    ...publicState,
+    dealerUpcard: { id: 'composition-table-upcard', rank: upcard, suit: null },
+    dealerCardsVisible: [{ id: 'composition-table-upcard', rank: upcard, suit: null }],
+    stage: 'playing',
+  }
+  const hitMemo = new Map<string, ActionEV>()
+
+  return {
+    family,
+    dealerUpcard: upcard,
+    rows: candidates.map(({ label, cards }) => {
+      const composition = [...preDealComposition]
+      if (composition.reduce((sum, count) => sum + count, 0) < 5) {
+        return {
+          label,
+          startingCards: cards,
+          analysis: null,
+          unavailableReason: 'Fewer than five cards remain to deal the starting hand, dealer upcard, hole card, and a player draw.',
+        }
+      }
+      const requiredCards = [upcard, ...cards]
+      for (const rank of requiredCards) {
+        const index = RANKS.indexOf(rank)
+        if (composition[index] <= 0) {
+          return {
+            label,
+            startingCards: cards,
+            analysis: null,
+            unavailableReason: 'The pre-deal composition does not contain the dealer upcard and starting hand.',
+          }
+        }
+        composition[index] -= 1
+      }
+
+      if (composition.reduce((sum, count) => sum + count, 0) < 2) {
+        return {
+          label,
+          startingCards: cards,
+          analysis: null,
+          unavailableReason: 'Fewer than two unseen cards remain for the dealer hole card and a player draw.',
+        }
+      }
+
+      const compatibleHoleCount = composition.reduce((sum, count, index) => {
+        if (tableState.dealerUpcard?.rank === 'A' && RANKS[index] === 'T') return sum
+        if (tableState.dealerUpcard?.rank === 'T' && RANKS[index] === 'A') return sum
+        return sum + count
+      }, 0)
+      if (compatibleHoleCount === 0) {
+        return {
+          label,
+          startingCards: cards,
+          analysis: null,
+          unavailableReason: 'No dealer hole-card outcome remains after conditioning on the peek.',
+        }
+      }
+
+      const hand = startingHandView(cards, family, publicState.rules.lateSurrender)
+      return {
+        label,
+        startingCards: cards,
+        analysis: analyzeComposition(composition, tableState, hand, hitMemo),
+        unavailableReason: null,
+      }
+    }),
+  }
+}
+
+function startingHands(family: StartingHandFamily): Array<{ label: string; cards: [CardRank, CardRank] }> {
+  if (family === 'soft') {
+    return Array.from({ length: 8 }, (_, index) => {
+      const total = index + 13
+      const second = String(total - 11) as CardRank
+      return { label: `Soft ${total}`, cards: ['A', second] }
+    })
+  }
+  if (family === 'pairs') {
+    return [
+      ...RANKS.slice(1).map((rank) => ({
+        label: `${rank === 'T' ? '10' : rank}s`,
+        cards: [rank, rank] as [CardRank, CardRank],
+      })),
+      { label: 'Aces', cards: ['A', 'A'] },
+    ]
+  }
+  return Array.from({ length: 16 }, (_, index) => {
+    const total = index + 5
+    const first = total <= 12 ? 2 : total - 10
+    const second = total - first
+    const rankForValue = (value: number): CardRank => value === 10 ? 'T' : String(value) as CardRank
     return {
-      method: 'exact-finite-deck',
-      recommended: 'stand',
-      actions: [],
-      uncertainty: 'Exact finite-deck analysis is not yet supported after a hit or split changes the action state.',
+      label: `Hard ${total}`,
+      cards: [rankForValue(first), rankForValue(second)],
     }
+  })
+}
+
+function startingHandView(
+  cards: [CardRank, CardRank],
+  family: StartingHandFamily,
+  allowSurrender: boolean,
+): HandView {
+  const cardViews = cards.map((rank, index) => ({
+    id: `composition-table-${family}-${rank}-${index}`,
+    faceUp: true,
+    rank,
+    suit: index === 0 ? 'h' : 'd',
+  }))
+  const hand: HandView = {
+    id: `composition-table-${family}-${cards.join('-')}`,
+    betCents: 1,
+    cards: cardViews,
+    total: 0,
+    isSoft: family === 'soft',
+    blackjack: false,
+    busted: false,
+    allowDouble: true,
+    allowSplit: family === 'pairs',
+    allowSurrender,
+    splitCount: 0,
+    fromSplit: false,
+    fromAceSplit: false,
+    hasAces: family === 'pairs' && cards[0] === 'A',
+    winner: null,
+    isFocused: true,
+  }
+  const total = handState(hand)
+  hand.total = totalAndSoft(total.low, total.aces).total
+  return hand
+}
+
+export function analyzeComposition(
+  composition: number[],
+  publicState: PublicGameState,
+  hand: HandView,
+  sharedHitMemo?: Map<string, ActionEV>,
+): EVAnalysis {
+  if (
+    composition.length !== RANKS.length ||
+    composition.some((count) => !Number.isSafeInteger(count) || count < 0) ||
+    composition.reduce((sum, count) => sum + count, 0) === 0
+  ) {
+    throw new RangeError('Card composition must contain ten non-negative rank counts and at least one unseen card.')
   }
 
   const upcard = publicState.dealerUpcard?.rank
@@ -263,102 +593,573 @@ export function analyzeComposition(composition: number[], publicState: PublicGam
       method: 'exact-finite-deck',
       recommended: 'stand',
       actions: [],
+      unavailableActions: ['split', 'surrender'],
       uncertainty: 'No dealer upcard is observable, so exact EV cannot be evaluated.',
     }
   }
 
   const normalizedUpcard = normalizeRank(upcard)
   const initial = handState(hand)
-  const standDealer = dealerDistribution(composition, normalizedUpcard)
-  const standDistribution = outcomeAgainstDealer(initial.high > 21 ? initial.low : initial.high, standDealer)
+  const holePosterior = initialHolePosterior(
+    composition,
+    normalizedUpcard,
+    publicState.stage === 'playing',
+  )
+  const memo = sharedHitMemo ?? new Map<string, ActionEV>()
+  const stand = standAction(
+    composition,
+    normalizedUpcard,
+    initial.low,
+    initial.aces,
+    publicState.rules.hitSoft17,
+    holePosterior,
+    hand.blackjack,
+  )
+  const initialTotal = totalAndSoft(initial.low, initial.aces).total
+  const actions: ActionEV[] = [stand]
+  if (!hand.blackjack && initialTotal < 21) {
+    actions.push(hitAction(
+      composition,
+      normalizedUpcard,
+      initial.low,
+      initial.aces,
+      publicState.rules.hitSoft17,
+      holePosterior,
+      memo,
+    ))
+  }
 
-  const actions: ActionEV[] = [{ action: 'stand', ev: standDistribution.ev, distribution: standDistribution, exact: true, uncertainty: 'Exact under S17 and the observable 52-card composition.' }]
-
-  if (hand.cards.length === 2) {
-    let doubleWin = 0
-    let doubleLose = 0
-    let doublePush = 0
-    let doubleBust = 0
-
-    for (let rankIndex = 0; rankIndex < RANKS.length; rankIndex += 1) {
-      const weight = probability(composition, rankIndex)
-      if (weight <= 0) continue
-      const rank = RANKS[rankIndex]
-      const aces = initial.aces + (rank === 'A' ? 1 : 0)
-      const low = initial.low + (rank === 'A' ? 1 : rankValue(rank))
-      const high = aces > 0 && low + 10 <= 21 ? low + 10 : low
-      const total = high <= 21 ? high : low
-      const nextComposition = drawRank(composition, rankIndex)
-
-      if (total > 21) {
-        doubleLose += weight
-        doubleBust += weight
-      } else {
-        const dealer = dealerDistribution(nextComposition, normalizedUpcard)
-        const outcome = outcomeAgainstDealer(total, dealer)
-        doubleWin += outcome.win * weight
-        doubleLose += outcome.lose * weight
-        doublePush += outcome.push * weight
-      }
-    }
-
-    const doubleRawEv = 2 * (doubleWin - doubleLose)
+  if (
+    !hand.blackjack &&
+    hand.allowDouble &&
+    hand.cards.length === 2 &&
+    (!hand.fromSplit || publicState.rules.doubleAfterSplit)
+  ) {
+    actions.push(doubleAction(
+      composition,
+      normalizedUpcard,
+      initial.low,
+      initial.aces,
+      publicState.rules.hitSoft17,
+      holePosterior,
+    ))
+  }
+  if (
+    hand.allowSurrender &&
+    publicState.rules.lateSurrender &&
+    publicState.stage === 'playing' &&
+    hand.cards.length === 2 &&
+    !hand.blackjack
+  ) {
     actions.push({
-      action: 'double',
-      ev: doubleRawEv,
-      distribution: { win: doubleWin, lose: doubleLose, push: doublePush, bust: doubleBust, ev: doubleRawEv },
-      exact: hand.allowDouble,
-      uncertainty: hand.allowDouble
-        ? 'Exact under S17 and a one-card double-down.'
-        : 'Double is not legal for this hand state.',
+      action: 'surrender',
+      ev: -0.5,
+      distribution: { win: 0, lose: 1, push: 0, bust: 0, ev: -0.5 },
+      exact: true,
+      uncertainty: 'Exact late-surrender value after the dealer has checked and does not have blackjack.',
     })
   }
-
-  let hitWin = 0
-  let hitLose = 0
-  let hitPush = 0
-  let hitBust = 0
-
-  for (let rankIndex = 0; rankIndex < RANKS.length; rankIndex += 1) {
-    const weight = probability(composition, rankIndex)
-    if (weight <= 0) continue
-    const rank = RANKS[rankIndex]
-    const aces = initial.aces + (rank === 'A' ? 1 : 0)
-    const low = initial.low + (rank === 'A' ? 1 : rankValue(rank))
-    const high = aces > 0 && low + 10 <= 21 ? low + 10 : low
-    const total = high <= 21 ? high : low
-    const nextComposition = drawRank(composition, rankIndex)
-
-    if (total > 21) {
-      hitLose += weight
-      hitBust += weight
-    } else {
-      const dealer = dealerDistribution(nextComposition, normalizedUpcard)
-      const outcome = outcomeAgainstDealer(total, dealer)
-      hitWin += outcome.win * weight
-      hitLose += outcome.lose * weight
-      hitPush += outcome.push * weight
-    }
+  const pairRank = splitPairRank(hand)
+  const splitDepthAllowed = hand.splitCount < publicState.rules.maxSplitHands - 1 &&
+    (!hand.fromAceSplit || publicState.rules.resplitAces)
+  let splitUnavailable = false
+  if (hand.allowSplit && pairRank && splitDepthAllowed) {
+    const splitAction = analyzeSplitAction(
+      composition,
+      normalizedUpcard,
+      holePosterior,
+      publicState,
+      hand,
+    )
+    if (splitAction) actions.push(splitAction)
+    else splitUnavailable = true
   }
 
-  actions.push({
-    action: 'hit',
-    ev: hitWin - hitLose,
-    distribution: { win: hitWin, lose: hitLose, push: hitPush, bust: hitBust, ev: hitWin - hitLose },
-    exact: true,
-    uncertainty: 'One-card hit estimate; subsequent optimal hit/stand decisions are not recursively enumerated in this foundation.',
-  })
-
-  const best = actions
-    .filter((action) => action.action !== 'double' || action.exact)
-    .reduce((current, candidate) => candidate.ev > current.ev ? candidate : current)
+  const best = actions.reduce((current, candidate) => candidate.ev > current.ev ? candidate : current)
+  const unavailableActions: EVAnalysis['unavailableActions'] = splitUnavailable ? ['split'] : []
+  const peekCondition = publicState.stage === 'playing' &&
+    (normalizedUpcard === 'A' || normalizedUpcard === 'T')
+    ? ' The hole-card distribution is conditioned on the dealer peek ruling out blackjack.'
+    : ''
 
   return {
     method: 'exact-finite-deck',
     recommended: best.action,
     actions,
-    uncertainty: 'Sampling-without-replacement probabilities are exact for the visible composition. Dealer hole uncertainty is included. Splits and further-hit decisions are not fully recursive in this foundation.',
+    unavailableActions,
+    uncertainty: [
+      `Hit/stand/double EV is recursively exact for the observable composition under ${publicState.rules.hitSoft17 ? 'H17' : 'S17'}.`,
+      ...(publicState.rules.lateSurrender ? ['Late surrender is evaluated after the dealer peek.'] : []),
+      ...(unavailableActions.length > 0
+        ? ['Exact split EV could not be calculated within the solver limits and was excluded from the recommendation.']
+        : []),
+      peekCondition.trim(),
+    ].filter(Boolean).join(' '),
   }
+}
+
+function standAction(
+  composition: number[],
+  upcard: CardRank,
+  low: number,
+  aces: number,
+  hitSoft17: boolean,
+  holePosterior: number[],
+  natural = false,
+): ActionEV {
+  const { total } = totalAndSoft(low, aces)
+  const dealer = dealerDistributionGivenHole(composition, upcard, holePosterior, hitSoft17)
+  const distribution = natural
+    ? {
+      win: 1 - dealer.blackjack,
+      lose: 0,
+      push: dealer.blackjack,
+      bust: 0,
+      ev: (1 - dealer.blackjack) * 1.5,
+    }
+    : outcomeAgainstDealer(total, dealer)
+  return {
+    action: 'stand',
+    ev: distribution.ev,
+    distribution,
+    exact: true,
+    uncertainty: 'Exact finite-deck dealer enumeration with natural-blackjack payout and push handling.',
+  }
+}
+
+function hitAction(
+  composition: number[],
+  upcard: CardRank,
+  low: number,
+  aces: number,
+  hitSoft17: boolean,
+  holePosterior: number[],
+  memo: Map<string, ActionEV>,
+): ActionEV {
+  const key = `${composition.join(',')}|${upcard}|${low}|${aces}|${holePosterior.map((value) => value.toPrecision(14)).join(',')}|${hitSoft17}`
+  const cached = memo.get(key)
+  if (cached) return cached
+
+  const totalCards = composition.reduce((sum, count) => sum + count, 0)
+  if (totalCards <= 1) {
+    const stand = standAction(composition, upcard, low, aces, hitSoft17, holePosterior)
+    memo.set(key, stand)
+    return stand
+  }
+
+  const { total } = totalAndSoft(low, aces)
+  if (total >= 21) {
+    const distribution = total > 21
+      ? { win: 0, lose: 1, push: 0, bust: 1, ev: -1 }
+      : outcomeAgainstDealer(total, dealerDistributionGivenHole(composition, upcard, holePosterior, hitSoft17))
+    const terminal: ActionEV = {
+      action: 'hit',
+      ev: distribution.ev,
+      distribution,
+      exact: true,
+      uncertainty: 'The player cannot improve this total by hitting.',
+    }
+    memo.set(key, terminal)
+    return terminal
+  }
+
+  let ev = 0
+  let win = 0
+  let lose = 0
+  let push = 0
+  let bust = 0
+  for (const branch of playerDrawBranches(composition, holePosterior)) {
+    const { rankIndex, probability: weight, composition: nextComposition, holePosterior: nextHolePosterior } = branch
+    const rank = RANKS[rankIndex]
+    const nextAces = aces + (rank === 'A' ? 1 : 0)
+    const nextLow = low + (rank === 'A' ? 1 : rankValue(rank))
+    const nextTotal = totalAndSoft(nextLow, nextAces).total
+    const result = nextTotal > 21
+      ? { ev: -1, distribution: { win: 0, lose: 1, push: 0, bust: 1, ev: -1 } }
+      : bestContinuation(nextComposition, upcard, nextLow, nextAces, hitSoft17, nextHolePosterior, memo)
+
+    ev += weight * result.ev
+    win += weight * result.distribution.win
+    lose += weight * result.distribution.lose
+    push += weight * result.distribution.push
+    bust += weight * result.distribution.bust
+  }
+
+  const result: ActionEV = {
+    action: 'hit',
+    ev,
+    distribution: { win, lose, push, bust, ev },
+    exact: true,
+    uncertainty: 'Exact finite-deck hit recursion with optimal hit/stand continuation.',
+  }
+  memo.set(key, result)
+  return result
+}
+
+function bestContinuation(
+  composition: number[],
+  upcard: CardRank,
+  low: number,
+  aces: number,
+  hitSoft17: boolean,
+  holePosterior: number[],
+  memo: Map<string, ActionEV>,
+): { ev: number; distribution: OutcomeDistribution } {
+  const stand = standAction(composition, upcard, low, aces, hitSoft17, holePosterior)
+  const total = totalAndSoft(low, aces).total
+  if (total >= 21) return { ev: stand.ev, distribution: stand.distribution }
+  const hit = hitAction(composition, upcard, low, aces, hitSoft17, holePosterior, memo)
+  return hit.ev > stand.ev
+    ? { ev: hit.ev, distribution: hit.distribution }
+    : { ev: stand.ev, distribution: stand.distribution }
+}
+
+function doubleAction(
+  composition: number[],
+  upcard: CardRank,
+  low: number,
+  aces: number,
+  hitSoft17: boolean,
+  holePosterior: number[],
+): ActionEV {
+  let ev = 0
+  let win = 0
+  let lose = 0
+  let push = 0
+  let bust = 0
+
+  for (const branch of playerDrawBranches(composition, holePosterior)) {
+    const { rankIndex, probability: weight, composition: nextComposition, holePosterior: nextHolePosterior } = branch
+    const rank = RANKS[rankIndex]
+    const nextAces = aces + (rank === 'A' ? 1 : 0)
+    const nextLow = low + (rank === 'A' ? 1 : rankValue(rank))
+    const nextTotal = totalAndSoft(nextLow, nextAces).total
+    const outcome = nextTotal > 21
+      ? { win: 0, lose: 1, push: 0, bust: 1, ev: -1 }
+      : outcomeAgainstDealer(nextTotal, dealerDistributionGivenHole(nextComposition, upcard, nextHolePosterior, hitSoft17))
+
+    ev += weight * outcome.ev * 2
+    win += weight * outcome.win
+    lose += weight * outcome.lose
+    push += weight * outcome.push
+    bust += weight * outcome.bust
+  }
+
+  return {
+    action: 'double',
+    ev,
+    distribution: { win, lose, push, bust, ev },
+    exact: true,
+    uncertainty: 'Exact finite-deck one-card double-down under the configured table rules.',
+  }
+}
+
+interface SplitHandState {
+  low: number
+  aces: number
+  cardCount: number
+  splitCardValue: number | null
+  pairValue: number | null
+  splitCount: number
+  fromSplit: boolean
+  fromAceSplit: boolean
+  natural: boolean
+  wagerUnits: number
+  finished: boolean
+  busted: boolean
+  surrendered: boolean
+}
+
+interface RoundValue {
+  ev: number
+  win: number
+  lose: number
+  push: number
+  bust: number
+}
+
+function emptyRoundValue(): RoundValue {
+  return { ev: 0, win: 0, lose: 0, push: 0, bust: 0 }
+}
+
+function addWeightedRoundValue(result: RoundValue, value: RoundValue, weight: number): void {
+  result.ev += value.ev * weight
+  result.win += value.win * weight
+  result.lose += value.lose * weight
+  result.push += value.push * weight
+  result.bust += value.bust * weight
+}
+
+function createSplitHand(rank: CardRank, splitCount: number): SplitHandState {
+  const ace = rank === 'A'
+  return {
+    low: ace ? 1 : rankValue(rank),
+    aces: ace ? 1 : 0,
+    cardCount: 1,
+    splitCardValue: rankValue(rank),
+    pairValue: null,
+    splitCount,
+    fromSplit: true,
+    fromAceSplit: ace,
+    natural: false,
+    wagerUnits: 1,
+    finished: false,
+    busted: false,
+    surrendered: false,
+  }
+}
+
+function splitPairRank(hand: HandView): CardRank | null {
+  if (hand.cards.length !== 2 || !hand.cards[0].rank || !hand.cards[1].rank) return null
+  const first = normalizeRank(hand.cards[0].rank)
+  const second = normalizeRank(hand.cards[1].rank)
+  return rankValue(first) === rankValue(second) ? first : null
+}
+
+function analyzeSplitAction(
+  composition: number[],
+  upcard: CardRank,
+  holePosterior: number[],
+  publicState: PublicGameState,
+  hand: HandView,
+): ActionEV | null {
+  const pairRank = splitPairRank(hand)
+  if (!pairRank) throw new Error('Split EV requires a visible, value-matched pair.')
+  if (composition.reduce((sum, count) => sum + count, 0) <= 2) return null
+  const initialDepth = hand.splitCount + 1
+  const original = createSplitHand(pairRank, initialDepth)
+  const sibling = createSplitHand(pairRank, initialDepth)
+  const hands = [original, sibling]
+  const memo = new Map<string, RoundValue>()
+  let result: RoundValue
+  try {
+    result = splitDealCards(
+      hands,
+      0,
+      composition,
+      holePosterior,
+      upcard,
+      publicState,
+      memo,
+    )
+  } catch (error) {
+    if (error instanceof SplitAnalysisLimitError) return null
+    throw error
+  }
+
+  return {
+    action: 'split',
+    ev: result.ev,
+    distribution: {
+      win: result.win,
+      lose: result.lose,
+      push: result.push,
+      bust: result.bust,
+      ev: result.ev,
+    },
+    distributionUnit: 'expected-hand-counts',
+    exact: true,
+    uncertainty: 'Exact finite-deck split/resplit round recursion; outcome values are expected hand counts, and EV is per original wager unit.',
+  }
+}
+
+function splitDealCards(
+  hands: SplitHandState[],
+  handIndex: number,
+  composition: number[],
+  holePosterior: number[],
+  upcard: CardRank,
+  publicState: PublicGameState,
+  memo: Map<string, RoundValue>,
+): RoundValue {
+  const branches = playerDrawBranches(composition, holePosterior)
+  const result = emptyRoundValue()
+  for (const branch of branches) {
+    const rank = RANKS[branch.rankIndex]
+    const drawnHand = {
+      ...hands[handIndex],
+      low: hands[handIndex].low + (rank === 'A' ? 1 : rankValue(rank)),
+      aces: hands[handIndex].aces + (rank === 'A' ? 1 : 0),
+      cardCount: hands[handIndex].cardCount + 1,
+      pairValue: rankValue(rank) === hands[handIndex].splitCardValue
+        ? hands[handIndex].splitCardValue
+        : null,
+    }
+    const nextHands = hands.map((current, index) => index === handIndex ? drawnHand : current)
+    const next = handIndex + 1 < hands.length
+      ? splitDealCards(nextHands, handIndex + 1, branch.composition, branch.holePosterior, upcard, publicState, memo)
+      : solveSplitRound(nextHands, branch.composition, branch.holePosterior, upcard, publicState, memo)
+    addWeightedRoundValue(result, next, branch.probability)
+  }
+  return result
+}
+
+function solveSplitRound(
+  hands: SplitHandState[],
+  composition: number[],
+  holePosterior: number[],
+  upcard: CardRank,
+  publicState: PublicGameState,
+  memo: Map<string, RoundValue>,
+): RoundValue {
+  const key = [
+    composition.join(','),
+    holePosterior.map((value) => value.toPrecision(12)).join(','),
+    hands.map((hand) => [
+      hand.low, hand.aces, hand.cardCount, hand.splitCount, Number(hand.fromSplit),
+      hand.splitCardValue, hand.pairValue, Number(hand.fromAceSplit), Number(hand.natural), hand.wagerUnits,
+      Number(hand.finished), Number(hand.busted), Number(hand.surrendered),
+    ].join(':')).join(';'),
+  ].join('|')
+  const cached = memo.get(key)
+  if (cached) return cached
+  if (memo.size >= MAX_SPLIT_ANALYSIS_STATES) throw new SplitAnalysisLimitError()
+
+  const handIndex = hands.findIndex((hand) => !hand.finished)
+  if (handIndex < 0) {
+    const value = settleSplitRound(hands, composition, holePosterior, upcard, publicState.rules.hitSoft17)
+    memo.set(key, value)
+    return value
+  }
+
+  const current = hands[handIndex]
+  const total = totalAndSoft(current.low, current.aces).total
+  const isPair = current.cardCount === 2 && current.pairValue !== null
+  const pairRank = isPair && current.pairValue !== null
+    ? current.pairValue === 11 ? 'A' : normalizeRank(String(current.pairValue))
+    : null
+  const splitAllowed = pairRank !== null &&
+    current.splitCount < publicState.rules.maxSplitHands - 1 &&
+    (!current.fromAceSplit || publicState.rules.resplitAces)
+  const aceLocked = current.fromAceSplit &&
+    !publicState.rules.hitSplitAces &&
+    !splitAllowed
+
+  if (total >= 21 || aceLocked) {
+    const done = replaceSplitHand(hands, handIndex, { ...current, finished: true, busted: total > 21 })
+    const value = solveSplitRound(done, composition, holePosterior, upcard, publicState, memo)
+    memo.set(key, value)
+    return value
+  }
+
+  const choices: RoundValue[] = []
+  const standHands = replaceSplitHand(hands, handIndex, { ...current, finished: true })
+  choices.push(solveSplitRound(standHands, composition, holePosterior, upcard, publicState, memo))
+
+  const canHit = !current.fromAceSplit || publicState.rules.hitSplitAces
+  const canDraw = canHit && composition.reduce((sum, count) => sum + count, 0) > 1
+  if (canDraw) {
+    const hitValue = emptyRoundValue()
+    for (const branch of playerDrawBranches(composition, holePosterior)) {
+      const rank = RANKS[branch.rankIndex]
+      const nextHand = {
+        ...current,
+        low: current.low + (rank === 'A' ? 1 : rankValue(rank)),
+        aces: current.aces + (rank === 'A' ? 1 : 0),
+        cardCount: current.cardCount + 1,
+        pairValue: null,
+      }
+      const nextTotal = totalAndSoft(nextHand.low, nextHand.aces).total
+      const nextHands = replaceSplitHand(hands, handIndex, {
+        ...nextHand,
+        finished: nextTotal >= 21,
+        busted: nextTotal > 21,
+      })
+      const next = solveSplitRound(nextHands, branch.composition, branch.holePosterior, upcard, publicState, memo)
+      addWeightedRoundValue(hitValue, next, branch.probability)
+    }
+    choices.push(hitValue)
+  }
+
+  const canDouble = canDraw && current.cardCount === 2 &&
+    (!current.fromSplit || publicState.rules.doubleAfterSplit)
+  if (canDouble) {
+    const doubleValue = emptyRoundValue()
+    for (const branch of playerDrawBranches(composition, holePosterior)) {
+      const rank = RANKS[branch.rankIndex]
+      const nextHand = {
+        ...current,
+        low: current.low + (rank === 'A' ? 1 : rankValue(rank)),
+        aces: current.aces + (rank === 'A' ? 1 : 0),
+        cardCount: current.cardCount + 1,
+        pairValue: null,
+        wagerUnits: current.wagerUnits * 2,
+        finished: true,
+      }
+      const nextTotal = totalAndSoft(nextHand.low, nextHand.aces).total
+      const nextHands = replaceSplitHand(hands, handIndex, { ...nextHand, busted: nextTotal > 21 })
+      const next = solveSplitRound(nextHands, branch.composition, branch.holePosterior, upcard, publicState, memo)
+      addWeightedRoundValue(doubleValue, next, branch.probability)
+    }
+    choices.push(doubleValue)
+  }
+
+  if (splitAllowed && pairRank && composition.reduce((sum, count) => sum + count, 0) > 2) {
+    const splitHand = { ...createSplitHand(pairRank, current.splitCount + 1), wagerUnits: current.wagerUnits }
+    const splitSibling = { ...splitHand }
+    const splitHands = [...hands.slice(0, handIndex), splitHand, splitSibling, ...hands.slice(handIndex + 1)]
+    choices.push(splitDealCards(splitHands, handIndex, composition, holePosterior, upcard, publicState, memo))
+  }
+
+  if (current.cardCount === 2 && publicState.rules.lateSurrender) {
+    const surrenderHands = replaceSplitHand(hands, handIndex, {
+      ...current,
+      finished: true,
+      surrendered: true,
+    })
+    choices.push(solveSplitRound(surrenderHands, composition, holePosterior, upcard, publicState, memo))
+  }
+
+  const value = choices.reduce((best, candidate) => candidate.ev > best.ev ? candidate : best)
+  memo.set(key, value)
+  return value
+}
+
+function replaceSplitHand(
+  hands: SplitHandState[],
+  index: number,
+  hand: SplitHandState,
+): SplitHandState[] {
+  return hands.map((current, handIndex) => handIndex === index ? hand : current)
+}
+
+function settleSplitRound(
+  hands: SplitHandState[],
+  composition: number[],
+  holePosterior: number[],
+  upcard: CardRank,
+  hitSoft17: boolean,
+): RoundValue {
+  const dealer = dealerDistributionGivenHole(composition, upcard, holePosterior, hitSoft17)
+  const result = emptyRoundValue()
+  for (const hand of hands) {
+    if (hand.surrendered) {
+      result.ev -= 0.5 * hand.wagerUnits
+      result.lose += 1
+      continue
+    }
+    if (hand.busted) {
+      result.ev -= hand.wagerUnits
+      result.lose += 1
+      result.bust += 1
+      continue
+    }
+
+    const total = totalAndSoft(hand.low, hand.aces).total
+    const settled = hand.natural
+      ? {
+        win: 1 - dealer.blackjack,
+        lose: 0,
+        push: dealer.blackjack,
+        ev: (1 - dealer.blackjack) * 1.5,
+      }
+      : outcomeAgainstDealer(total, dealer)
+    result.ev += settled.ev * hand.wagerUnits
+    result.win += settled.win
+    result.lose += settled.lose
+    result.push += settled.push
+  }
+  return result
 }
 
 export function effectOfRemoval(publicState: PublicGameState, hand: HandView): Array<{ rank: CardRank; evChange: number }> {

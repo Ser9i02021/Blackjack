@@ -29,6 +29,7 @@ export function createPublicGameState(table: TableSnapshot): PublicGameState {
       lateSurrender: false,
       insurance: true,
       insurancePayout: '2:1',
+      shufflePenetration: 0.75,
     },
     dealerUpcard,
     dealerCardsVisible: visibleDealerCards,

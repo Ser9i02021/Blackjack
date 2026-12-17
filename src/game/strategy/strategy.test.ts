@@ -17,6 +17,11 @@ function hand(cards: Array<[string, string]>, total: number, isSoft = false): Ha
     busted: false,
     allowDouble: cards.length === 2,
     allowSplit: cards.length === 2 && cards[0][0] === cards[1][0],
+    allowSurrender: false,
+    splitCount: 0,
+    fromSplit: false,
+    fromAceSplit: false,
+    hasAces: cards.length === 2 && cards.every(([rank]) => rank === 'A'),
     winner: null,
     isFocused: true,
   }
