@@ -404,6 +404,7 @@ function App() {
   }, [showCount])
 
   const focusedHand = table.hands[table.focusedHandIndex]
+  const playingHand = table.stage === 'playing' ? focusedHand : undefined
   const insuranceAnalysis = table.stage === 'insurance'
     ? analyzeInsuranceOpportunity(publicState, focusedHand ?? null)
     : null
@@ -411,35 +412,35 @@ function App() {
   const insuranceRecommendedAction = exactInsuranceVisible
     ? insuranceAnalysis?.action ?? 'decline-insurance'
     : 'decline-insurance'
-  const deviationEvaluation = focusedHand
-    ? evaluateCountDeviations(publicState, countState, focusedHand)
+  const deviationEvaluation = playingHand
+    ? evaluateCountDeviations(publicState, countState, playingHand)
     : null
   let recommendation: StrategyRecommendation | null = null
 
-  if (strategyMode !== 'classic' && focusedHand) {
-    recommendation = recommendBasicStrategy(publicState, focusedHand)
+  if (strategyMode !== 'classic' && playingHand) {
+    recommendation = recommendBasicStrategy(publicState, playingHand)
   }
-  const composition = focusedHand ? compositionNote(focusedHand) : null
+  const composition = playingHand ? compositionNote(playingHand) : null
   const evAnalysis = useMemo(() => (
-    strategyMode === 'mathematical-analysis' && focusedHand
-      ? analyzeObservableActions(publicState, focusedHand)
+    strategyMode === 'mathematical-analysis' && playingHand
+      ? analyzeObservableActions(publicState, playingHand)
       : null
-  ), [strategyMode, publicState, focusedHand])
+  ), [strategyMode, publicState, playingHand])
   const dealerRuleComparison = useMemo(() => (
-    strategyMode === 'mathematical-analysis' && focusedHand
-      ? compareDealerRules(publicState, focusedHand)
+    strategyMode === 'mathematical-analysis' && playingHand
+      ? compareDealerRules(publicState, playingHand)
       : []
-  ), [strategyMode, publicState, focusedHand])
+  ), [strategyMode, publicState, playingHand])
   const shoePenetration = analyzeShoePenetration(
     publicState.rules.deckCount,
     table.cardsRemaining,
     publicState.rules.shufflePenetration,
   )
   const removalEffects = useMemo(() => (
-    strategyMode === 'mathematical-analysis' && focusedHand
-      ? effectOfRemoval(publicState, focusedHand)
+    strategyMode === 'mathematical-analysis' && playingHand
+      ? effectOfRemoval(publicState, playingHand)
       : []
-  ), [strategyMode, publicState, focusedHand])
+  ), [strategyMode, publicState, playingHand])
   function calculateCompositionTable(family: StartingHandFamily) {
     if (!activeTableUpcard) return
     setCompositionTableResult({
@@ -1111,7 +1112,7 @@ function App() {
                 </>
               )}
 
-              {recommendation && table.stage !== 'insurance' && (
+              {recommendation && (
                 <>
                   <div className="coach-recommendation">
                     <span>{recommendation.handType}</span>

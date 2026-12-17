@@ -1,5 +1,5 @@
-import type { HandView } from '../blackjack'
-import type { PublicGameState, StrategyAction, StrategyRecommendation } from './types'
+import { legalPlayActions, type HandView } from '../blackjack'
+import type { PublicGameState, StrategyRecommendation } from './types'
 
 const dealerColumns = [2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
 
@@ -69,52 +69,43 @@ export function classifyHand(hand: HandView): { classification: 'hard' | 'soft' 
   return { classification: 'hard', type: `hard ${hand.total}` }
 }
 
-function chartAction(symbol: string, hand: HandView): StrategyAction {
-  if (symbol === 'P' || symbol === 'Ph' || symbol === 'Pd') {
-    return hand.cards.length === 2 && hand.cards[0].rank && hand.cards[0].rank === hand.cards[1].rank
-      ? 'split'
-      : symbol === 'Pd' ? 'double' : 'hit'
-  }
-  if (symbol === 'Dh') return hand.cards.length === 2 ? 'double' : 'hit'
-  if (symbol === 'Ds') return hand.cards.length === 2 ? 'double' : 'stand'
-  if (symbol === 'S') return 'stand'
-  if (symbol === 'Rh') return 'hit'
-  if (symbol === 'Rs') return 'stand'
-  if (symbol === 'Rp') return 'split'
-  return 'hit'
-}
-
-function legalAlternatives(hand: HandView, preferred: StrategyAction): StrategyAction[] {
-  const alternatives: StrategyAction[] = ['hit', 'stand']
-  if (hand.cards.length === 2) {
-    if (!hand.busted) alternatives.push('double')
-    if (hand.cards.length === 2 && hand.cards[0].rank && hand.cards[0].rank === hand.cards[1].rank) alternatives.push('split')
-  }
-  return Array.from(new Set(alternatives)).filter((action) => action !== preferred)
+function totalSymbol(hand: HandView, dealer: number): string {
+  // A-A without a split is soft 12, below the first soft chart row.
+  if (hand.isSoft && hand.total < 13) return 'H'
+  const chart = hand.isSoft ? softChart : hardChart
+  const offset = hand.isSoft ? 13 : 7
+  const row = Math.max(0, Math.min(chart.length - 1, hand.total - offset))
+  return chart[row]?.[dealer] ?? 'H'
 }
 
 export function recommendBasicStrategy(publicState: PublicGameState, hand: HandView): StrategyRecommendation {
   const classified = classifyHand(hand)
   const dealer = dealerIndex(publicState.dealerUpcard?.rank ?? null)
-  let symbol: string
+  const legal = legalPlayActions(hand, hand.betCents, publicState.bankrollCents)
+  let symbol = totalSymbol(hand, dealer)
+  let constraint = ''
 
   if (classified.classification === 'pair') {
     const pairValue = rankValue(hand.cards[0].rank ?? '')
-    const row = pairValue === 11 ? 9 : pairValue === 10 ? 8 : pairValue - 2
-    symbol = pairChart[Math.max(0, Math.min(pairChart.length - 1, row))]?.[dealer] ?? 'H'
-  } else if (classified.classification === 'soft') {
-    const row = Math.max(0, Math.min(7, hand.total - 13))
-    symbol = softChart[row]?.[dealer] ?? 'H'
-  } else {
-    const row = Math.max(0, Math.min(11, hand.total - 7))
-    symbol = hardChart[row]?.[dealer] ?? 'H'
+    const pairSymbol = pairChart[pairValue - 2]?.[dealer] ?? 'H'
+    if (pairSymbol.startsWith('P') && !legal.includes('split')) {
+      constraint = hand.allowSplit && publicState.bankrollCents < hand.betCents
+        ? 'Splitting requires another full wager, and your remaining balance is too low.'
+        : 'Splitting is unavailable for this hand.'
+    } else {
+      symbol = pairSymbol
+    }
   }
 
-  let action = chartAction(symbol, hand)
-  if (action === 'double' && hand.cards.length !== 2) action = 'hit'
-  if (action === 'split' && hand.cards.length !== 2) action = 'hit'
+  let action: 'hit' | 'stand' | 'double' | 'split' = 'hit'
+  if (symbol.startsWith('P')) action = 'split'
+  else if (symbol === 'S' || symbol === 'Ds') action = 'stand'
+  if (symbol === 'Dh' || symbol === 'Ds') {
+    if (legal.includes('double')) action = 'double'
+    else if (!constraint) constraint = 'Doubling is unavailable for this hand.'
+  }
 
-  const alternatives = legalAlternatives(hand, action)
+  const alternatives = legal.filter((candidate) => candidate !== action)
   const source = 'One-deck S17 basic strategy; chart verified against package 1-deck S17/DAS data and Wizard of Odds 1-deck S17 reference.'
 
   let concise = ''
@@ -135,6 +126,14 @@ export function recommendBasicStrategy(publicState: PublicGameState, hand: HandV
     default:
       concise = `Hit ${classified.type}. The expected net gain from improving the hand is higher than standing.`
       detailed = `For a ${classified.type} against dealer ${publicState.dealerUpcard?.rank ?? 'unknown'}, the S17/DAS chart selects hit. Bust risk is considered together with the payoff of completed hands.`
+  }
+
+  if (constraint) {
+    const total = (hand.isSoft ? 'soft ' : 'hard ') + hand.total
+    concise = constraint + ' ' + (action === 'hit' ? 'Hit' : action === 'stand' ? 'Stand' : 'Double') + ' on ' + total + '.'
+    detailed = hand.isSoft && hand.total === 12
+      ? 'One ace counts as 11 and the other as 1. Taking one more card cannot bust this hand.'
+      : 'Use the total and the dealer upcard to choose among the available moves.'
   }
 
   return {

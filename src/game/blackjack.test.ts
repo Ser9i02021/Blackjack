@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { GameStep } from '@blackjacktrainer/blackjack-simulator'
-import { beginHand, cardView, createGame, playAction, snapshotGame } from './blackjack'
+import { createPublicGameState } from './strategy/publicGameState'
+import { recommendBasicStrategy } from './strategy/basicStrategy'
+import { analyzeObservableActions } from './strategy/expectedValue'
+import { availableActions, beginHand, cardView, createGame, playAction, snapshotGame } from './blackjack'
 
 function arrangeTopCards(game: ReturnType<typeof createGame>, cards: Array<{ rank: string; suit: string }>) {
   const shoe = game.shoe.cards
@@ -155,5 +158,56 @@ describe('blackjack table adapter', () => {
     expect(snapshot.dealerBlackjack).toBe(true)
     expect(snapshot.hands[0].winner).toBe('dealer')
     expect(snapshot.balanceCents).toBe(100_000)
+  })
+})
+
+describe('split-ace decisions on the live table', () => {
+  function dealAces(upcard: string, bankroll: number, drawAce = false) {
+    const game = createGame(bankroll)
+    arrangeTopCards(game, [
+      { rank: 'A', suit: 'h' }, { rank: upcard, suit: 'c' },
+      { rank: 'A', suit: 's' }, { rank: '9', suit: 'd' },
+      { rank: '8', suit: 'h' }, { rank: drawAce ? 'A' : '6', suit: 'd' },
+      { rank: 'T', suit: 's' },
+    ])
+    beginHand(game, 1_000)
+    return game
+  }
+
+  it.each(['2', '3', '4', '5', '6'])('offers the first split vs %s with exactly one extra wager', (upcard) => {
+    const game = dealAces(upcard, 2_000)
+    const state = createPublicGameState(snapshotGame(game))
+    expect(state.stage).toBe('playing')
+    expect(state.bankrollCents).toBe(1_000)
+    expect(availableActions(game)).toContain('split')
+    expect(recommendBasicStrategy(state, state.hands[0]).action).toBe('split')
+    playAction(game, 'split')
+    expect(snapshotGame(game).hands).toHaveLength(2)
+  })
+
+  it.each(['2', '3', '4', '5', '6'])('uses soft 12 vs %s when one cent short of a split', (upcard) => {
+    const game = dealAces(upcard, 1_999)
+    const state = createPublicGameState(snapshotGame(game))
+    const advice = recommendBasicStrategy(state, state.hands[0])
+    expect(availableActions(game)).toEqual(['hit', 'stand'])
+    expect(advice.action).toBe('hit')
+    expect(advice.legalAlternatives).toEqual(['stand'])
+    expect(advice.concise).toContain('balance')
+  })
+
+  it('excludes unaffordable wagers from live mathematical analysis', () => {
+    const game = dealAces('3', 1_500)
+    const state = createPublicGameState(snapshotGame(game))
+    const analysis = analyzeObservableActions(state, state.hands[0])
+    expect(analysis.actions.map((entry) => entry.action).sort()).toEqual(availableActions(game))
+  })
+
+  it('finishes both split hands when the second ace draws another ace and resplitting is off', () => {
+    const game = dealAces('3', 100_000, true)
+    playAction(game, 'split')
+    const table = snapshotGame(game)
+    expect(table.hands.map((hand) => hand.cards.map((card) => card.rank))).toEqual([['A', '8'], ['A', 'A']])
+    expect(table.stage).toBe('settled')
+    expect(availableActions(game)).toEqual([])
   })
 })

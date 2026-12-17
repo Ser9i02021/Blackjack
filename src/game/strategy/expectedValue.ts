@@ -1,4 +1,4 @@
-import type { HandView } from '../blackjack'
+import { legalPlayActions, type HandView } from '../blackjack'
 import type { PublicGameState } from './types'
 
 export type CardRank = '2' | '3' | '4' | '5' | '6' | '7' | '8' | '9' | 'T' | 'A'
@@ -443,6 +443,8 @@ export function analyzeCompositionTable(
   const candidates = startingHands(family)
   const tableState: PublicGameState = {
     ...publicState,
+    // Hypothetical table rows use a one-cent unit independent of live funds.
+    bankrollCents: 1,
     dealerUpcard: { id: 'composition-table-upcard', rank: upcard, suit: null },
     dealerCardsVisible: [{ id: 'composition-table-upcard', rank: upcard, suit: null }],
     stage: 'playing',
@@ -599,6 +601,7 @@ export function analyzeComposition(
   }
 
   const normalizedUpcard = normalizeRank(upcard)
+  const legal = legalPlayActions(hand, hand.betCents, publicState.bankrollCents)
   const initial = handState(hand)
   const holePosterior = initialHolePosterior(
     composition,
@@ -631,7 +634,7 @@ export function analyzeComposition(
 
   if (
     !hand.blackjack &&
-    hand.allowDouble &&
+    legal.includes('double') &&
     hand.cards.length === 2 &&
     (!hand.fromSplit || publicState.rules.doubleAfterSplit)
   ) {
@@ -663,7 +666,7 @@ export function analyzeComposition(
   const splitDepthAllowed = hand.splitCount < publicState.rules.maxSplitHands - 1 &&
     (!hand.fromAceSplit || publicState.rules.resplitAces)
   let splitUnavailable = false
-  if (hand.allowSplit && pairRank && splitDepthAllowed) {
+  if (legal.includes('split') && pairRank && splitDepthAllowed) {
     const splitAction = analyzeSplitAction(
       composition,
       normalizedUpcard,
