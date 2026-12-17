@@ -149,16 +149,19 @@ export function availableActions(game: Game): PlayerAction[] {
   }
 
   const hand = game.focusedHand
-  const actions: PlayerAction[] = ['hit', 'stand']
+  return legalPlayActions(hand, hand.betAmount, game.player.balance)
+}
 
-  if (hand.allowDouble && game.player.balance >= hand.betAmount) {
-    actions.push('double')
+export function legalPlayActions(
+  hand: Pick<HandView, 'allowDouble' | 'allowSplit'>,
+  wagerCents: number,
+  balanceCents: number,
+): Array<'hit' | 'stand' | 'double' | 'split'> {
+  const actions: Array<'hit' | 'stand' | 'double' | 'split'> = ['hit', 'stand']
+  if (balanceCents >= wagerCents) {
+    if (hand.allowDouble) actions.push('double')
+    if (hand.allowSplit) actions.push('split')
   }
-
-  if (hand.allowSplit && game.player.balance >= hand.betAmount) {
-    actions.push('split')
-  }
-
   return actions
 }
 
@@ -182,6 +185,12 @@ export function playAction(game: Game, action: PlayerAction): void {
 function advanceToDecision(game: Game): void {
   for (let steps = 0; steps < 20; steps += 1) {
     const step = game.state.step
+    // A second ace can leave the engine waiting on a one-card-only split hand.
+    // Its only transition is to finish the hand when resplitting is forbidden.
+    if (step === GameStep.WaitingForPlayInput && game.focusedHand.fromAceSplit && !game.focusedHand.allowSplit) {
+      game.step(EngineMove.stand)
+      continue
+    }
 
     if (
       step === GameStep.WaitingForInsuranceInput ||
