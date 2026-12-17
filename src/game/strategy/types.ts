@@ -1,6 +1,6 @@
 import type { HandView, TableSnapshot } from '../blackjack'
 
-export type StrategyMode = 'classic' | 'basic' | 'composition' | 'card-counting' | 'mathematical-analysis'
+export type StrategyMode = 'classic' | 'basic' | 'composition' | 'card-counting' | 'mathematical-analysis' | 'exam'
 export type StrategyAction = 'hit' | 'stand' | 'double' | 'split' | 'surrender' | 'insure' | 'decline-insurance'
 export type HandClassification = 'hard' | 'soft' | 'pair'
 export type CountConversion = 'floor' | 'truncate' | 'round'
@@ -15,15 +15,16 @@ export interface PublicCard {
 export interface PublicGameState {
   rules: {
     deckCount: 1
-    hitSoft17: false
+    hitSoft17: boolean
     blackjackPayout: '3:2'
-    doubleAfterSplit: true
-    maxSplitHands: 4
-    resplitAces: false
-    hitSplitAces: false
-    lateSurrender: false
+    doubleAfterSplit: boolean
+    maxSplitHands: number
+    resplitAces: boolean
+    hitSplitAces: boolean
+    lateSurrender: boolean
     insurance: true
     insurancePayout: '2:1'
+    shufflePenetration: number
   }
   dealerUpcard: PublicCard | null
   dealerCardsVisible: PublicCard[]

@@ -29,6 +29,11 @@ export interface HandView {
   busted: boolean
   allowDouble: boolean
   allowSplit: boolean
+  allowSurrender: boolean
+  splitCount: number
+  fromSplit: boolean
+  fromAceSplit: boolean
+  hasAces: boolean
   winner: 'player' | 'dealer' | 'push' | null
   isFocused: boolean
 }
@@ -105,6 +110,11 @@ export function snapshotGame(game: Game): TableSnapshot {
       busted: hand.busted,
       allowDouble: hand.allowDouble,
       allowSplit: hand.allowSplit,
+      allowSurrender: hand.allowSurrender,
+      splitCount: hand.splitCount,
+      fromSplit: hand.fromSplit,
+      fromAceSplit: hand.fromAceSplit,
+      hasAces: hand.hasAces,
       winner: winner === undefined ? null : winnerLabels[winner] ?? null,
       isFocused: index === game.state.focusedHandIndex,
     }
@@ -154,12 +164,14 @@ export function availableActions(game: Game): PlayerAction[] {
 
 export function beginHand(game: Game, betCents: number): void {
   game.betAmount = betCents
+  prepareNextHand(game)
+  advanceToDecision(game)
+}
 
+export function prepareNextHand(game: Game): void {
   if (game.state.step === GameStep.WaitingForNewGameInput) {
     game.step(EngineMove.stand)
   }
-
-  advanceToDecision(game)
 }
 
 export function playAction(game: Game, action: PlayerAction): void {
