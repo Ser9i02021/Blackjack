@@ -14,7 +14,7 @@ export interface PublicCard {
 
 export interface PublicGameState {
   rules: {
-    deckCount: 1
+    deckCount: number
     hitSoft17: boolean
     blackjackPayout: '3:2'
     doubleAfterSplit: boolean

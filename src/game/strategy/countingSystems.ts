@@ -25,7 +25,7 @@ export const COUNTING_SYSTEMS: Record<CountingSystemId, CountingSystemDefinition
     id: 'ko', name: 'KO', balanced: false, initialRunningCount: 0,
     complexity: 'Level 1', trueCountSupported: false,
     tags: { '2': 1, '3': 1, '4': 1, '5': 1, '6': 1, '7': 1, '8': 0, '9': 0, 'T': -1, 'J': -1, 'Q': -1, 'K': -1, 'A': -1 },
-    description: 'Unbalanced level-one count. Seven is counted rather than neutral; use key/pivot counts instead of Hi-Lo true count.',
+    description: 'KO starts at 4 minus 4 per deck. Sevens count as +1. Use key and pivot counts.',
     source: 'Arnold Snyder, Blackbelt in Blackjack. KO running count, key count, and pivot methodology.', status: 'implemented',
   },
   reko: {
@@ -39,7 +39,7 @@ export const COUNTING_SYSTEMS: Record<CountingSystemId, CountingSystemDefinition
     id: 'red-seven', name: 'Red Seven', balanced: false, initialRunningCount: -2,
     complexity: 'Level 1', trueCountSupported: false,
     tags: { '2': 1, '3': 1, '4': 1, '5': 1, '6': 1, '7': 1, '8': 0, '9': 0, 'T': -1, 'J': -1, 'Q': -1, 'K': -1, 'A': -1 },
-    description: 'Unbalanced suit-dependent convention: red sevens +1, black sevens 0. This single-deck implementation starts at -2; it uses pivot/key-count methodology rather than conventional Hi-Lo true count.',
+    description: 'Unbalanced suit-dependent convention: red sevens +1, black sevens 0. Start at −2 per deck and use pivot or key counts.',
     source: 'Arnold Snyder, Red Seven counting system.', status: 'implemented',
   },
   'hi-opt-i': {
@@ -87,6 +87,12 @@ export const COUNTING_SYSTEMS: Record<CountingSystemId, CountingSystemDefinition
 }
 
 export const HILO_SYSTEM = COUNTING_SYSTEMS.hilo
+
+export function startingCount(system: CountingSystemId, decks: number) {
+  if (system === 'ko') return 4 - 4 * decks
+  if (system === 'red-seven') return -2 * decks
+  return COUNTING_SYSTEMS[system].initialRunningCount
+}
 
 export function hiLoTag(rank: string): number {
   return COUNTING_SYSTEMS.hilo.tags[rank] ?? 0

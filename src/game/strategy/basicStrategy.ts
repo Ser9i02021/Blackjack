@@ -69,9 +69,22 @@ export function classifyHand(hand: HandView): { classification: 'hard' | 'soft' 
   return { classification: 'hard', type: `hard ${hand.total}` }
 }
 
-function totalSymbol(hand: HandView, dealer: number): string {
+function totalSymbol(hand: HandView, dealer: number, decks: number): string {
   // A-A without a split is soft 12, below the first soft chart row.
   if (hand.isSoft && hand.total < 13) return 'H'
+  // Differences from the one-deck chart under S17, DAS and no surrender.
+  // Columns are indexed from dealer 2 through ace.
+  if (decks > 1) {
+    if (!hand.isSoft) {
+      if (hand.total === 8 || (decks > 2 && ((hand.total === 9 && dealer === 0) ||
+          (hand.total === 11 && dealer === 9)))) return 'H'
+    } else {
+      if (hand.total === 19) return 'S'
+      if (hand.total === 18 && dealer === 9) return 'H'
+      if (hand.total === 17 && dealer === 0) return 'H'
+      if (dealer === 2 && (hand.total === 13 || (decks > 2 && hand.total === 14))) return 'H'
+    }
+  }
   const chart = hand.isSoft ? softChart : hardChart
   const offset = hand.isSoft ? 13 : 7
   const row = Math.max(0, Math.min(chart.length - 1, hand.total - offset))
@@ -82,12 +95,15 @@ export function recommendBasicStrategy(publicState: PublicGameState, hand: HandV
   const classified = classifyHand(hand)
   const dealer = dealerIndex(publicState.dealerUpcard?.rank ?? null)
   const legal = legalPlayActions(hand, hand.betCents, publicState.bankrollCents)
-  let symbol = totalSymbol(hand, dealer)
+  const decks = publicState.rules.deckCount
+  let symbol = totalSymbol(hand, dealer, decks)
   let constraint = ''
 
   if (classified.classification === 'pair') {
     const pairValue = rankValue(hand.cards[0].rank ?? '')
-    const pairSymbol = pairChart[pairValue - 2]?.[dealer] ?? 'H'
+    let pairSymbol = pairChart[pairValue - 2]?.[dealer] ?? 'H'
+    if (decks > 1 && pairValue === 4 && dealer === 2) pairSymbol = 'H'
+    if (decks > 2 && ((pairValue === 6 && dealer === 5) || (pairValue === 7 && dealer === 6))) pairSymbol = 'H'
     if (pairSymbol.startsWith('P') && !legal.includes('split')) {
       constraint = hand.allowSplit && publicState.bankrollCents < hand.betCents
         ? 'Splitting requires another full wager, and your remaining balance is too low.'
@@ -106,7 +122,7 @@ export function recommendBasicStrategy(publicState: PublicGameState, hand: HandV
   }
 
   const alternatives = legal.filter((candidate) => candidate !== action)
-  const source = 'One-deck S17 basic strategy; chart verified against package 1-deck S17/DAS data and Wizard of Odds 1-deck S17 reference.'
+  const source = `${decks}-deck basic strategy with S17, double after split and no surrender.`
 
   let concise = ''
   let detailed = ''
@@ -121,7 +137,7 @@ export function recommendBasicStrategy(publicState: PublicGameState, hand: HandV
       break
     case 'split':
       concise = `Split the pair. Separate hands preserve more expected value in this position.`
-      detailed = `The pair chart selects split for ${classified.type} against dealer ${publicState.dealerUpcard?.rank ?? 'unknown'} under S17, DAS, and the one-deck chart.`
+      detailed = `The pair chart selects split for ${classified.type} against dealer ${publicState.dealerUpcard?.rank ?? 'unknown'} using the ${decks}-deck S17/DAS chart.`
       break
     default:
       concise = `Hit ${classified.type}. The expected net gain from improving the hand is higher than standing.`

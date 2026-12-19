@@ -1,3 +1,4 @@
+import { originalShoe } from '../shoe'
 import type { CardView, TableSnapshot } from '../blackjack'
 import type { PublicCard, PublicGameState } from './types'
 
@@ -10,6 +11,7 @@ export function toPublicCard(card: CardView): PublicCard {
 }
 
 export function createPublicGameState(table: TableSnapshot): PublicGameState {
+  const { deckCount, penetration } = table.shoeRules ?? originalShoe
   const visibleDealerCards = table.dealerCards
     .filter((card) => card.faceUp)
     .map(toPublicCard)
@@ -19,7 +21,7 @@ export function createPublicGameState(table: TableSnapshot): PublicGameState {
 
   return {
     rules: {
-      deckCount: 1,
+      deckCount,
       hitSoft17: false,
       blackjackPayout: '3:2',
       doubleAfterSplit: true,
@@ -29,7 +31,7 @@ export function createPublicGameState(table: TableSnapshot): PublicGameState {
       lateSurrender: false,
       insurance: true,
       insurancePayout: '2:1',
-      shufflePenetration: 0.75,
+      shufflePenetration: penetration,
     },
     dealerUpcard,
     dealerCardsVisible: visibleDealerCards,
@@ -38,7 +40,7 @@ export function createPublicGameState(table: TableSnapshot): PublicGameState {
     stage: table.stage,
     bankrollCents: table.balanceCents,
     cardsRemaining: table.cardsRemaining,
-    deckPenetration: 1 - table.cardsRemaining / 52,
+    deckPenetration: 1 - table.cardsRemaining / (52 * deckCount),
     exposedCards: [],
   }
 }

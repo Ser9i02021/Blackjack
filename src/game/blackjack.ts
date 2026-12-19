@@ -1,4 +1,7 @@
 import { Game, GameStep } from '@blackjacktrainer/blackjack-simulator'
+import { originalShoe, shuffleAt, validShoe, type ShoeRules } from './shoe'
+
+const engineRules = new WeakMap<Game, ShoeRules>()
 
 const EngineMove = {
   insure: 0,
@@ -39,6 +42,7 @@ export interface HandView {
 }
 
 export interface TableSnapshot {
+  shoeRules?: ShoeRules
   stage: TableStage
   dealerCards: CardView[]
   dealerTotal: number | null
@@ -57,20 +61,23 @@ interface CardLike {
 
 const winnerLabels = ['player', 'dealer', 'push'] as const
 
-export function createGame(bankrollCents = 100_000): Game {
-  return new Game({
+export function createGame(bankrollCents = 100_000, rules: ShoeRules = originalShoe): Game {
+  if (!validShoe(rules)) throw new RangeError('Invalid shoe settings.')
+  const game = new Game({
     allowDoubleAfterSplit: true,
     allowLateSurrender: false,
     allowResplitAces: false,
     blackjackPayout: 0,
-    deckCount: 1,
+    deckCount: rules.deckCount,
     hitSoft17: false,
     maxHandsAllowed: 4,
     maximumBet: 100_000,
     minimumBet: 1_000,
-    penetration: 0.75,
+    penetration: rules.penetration,
     playerBankroll: bankrollCents,
   })
+  engineRules.set(game, { deckCount: rules.deckCount, penetration: rules.penetration })
+  return game
 }
 
 export function cardView(card: CardLike): CardView {
@@ -125,6 +132,7 @@ export function snapshotGame(game: Game): TableSnapshot {
 
   return {
     stage,
+    shoeRules: engineRules.get(game),
     dealerCards,
     dealerTotal: dealerCards.length > 0 && allDealerCardsVisible ? game.dealer.cardTotal : null,
     dealerBlackjack: game.dealer.blackjack,
@@ -171,13 +179,29 @@ export function beginHand(game: Game, betCents: number): void {
   advanceToDecision(game)
 }
 
+// The simulator shares settings between instances, including comparison runs.
+function activate(game: Game) {
+  const rules = engineRules.get(game) ?? originalShoe
+  Object.assign(game.settings, rules)
+  return rules
+}
+
 export function prepareNextHand(game: Game): void {
+  const rules = activate(game)
   if (game.state.step === GameStep.WaitingForNewGameInput) {
-    game.step(EngineMove.stand)
+    // The engine uses a strict inequality. Put its threshold halfway
+    // between adjacent cards so an exact cut also triggers a shuffle.
+    game.settings.penetration = (shuffleAt(rules) - 0.5) / game.shoe.cards.length
+    try {
+      game.step(EngineMove.stand)
+    } finally {
+      game.settings.penetration = rules.penetration
+    }
   }
 }
 
 export function playAction(game: Game, action: PlayerAction): void {
+  activate(game)
   game.step(EngineMove[action])
   advanceToDecision(game)
 }

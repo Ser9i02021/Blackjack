@@ -3,10 +3,12 @@ import { beginHand, createGame, playAction, prepareNextHand, snapshotGame, type 
 import { recommendBasicStrategy } from '../strategy/basicStrategy'
 import { createPublicGameState } from '../strategy/publicGameState'
 import type { StrategyAction } from '../strategy/types'
+import { originalShoe, percent, type ShoeRules } from '../shoe'
 
 export type ComparisonPolicyId = 'basic-strategy' | 'hit-below-17'
 
 export interface StrategyComparisonRequest {
+  shoe?: ShoeRules
   seed: number
   shoes: number
   openingWagerCents: number
@@ -62,8 +64,9 @@ export async function compareStrategies(
   onProgress?: (progress: StrategyComparisonProgress) => void,
 ): Promise<StrategyComparisonResult> {
   validateRequest(request)
-  const basicRunner = createRunner('basic-strategy', request.seed)
-  const thresholdRunner = createRunner('hit-below-17', request.seed)
+  const shoe = request.shoe ?? originalShoe
+  const basicRunner = createRunner('basic-strategy', request.seed, shoe)
+  const thresholdRunner = createRunner('hit-below-17', request.seed, shoe)
   const basicShoes: ShoeResult[] = []
   const thresholdShoes: ShoeResult[] = []
 
@@ -94,8 +97,8 @@ export async function compareStrategies(
     seed: request.seed,
     shoes: request.shoes,
     openingWagerCents: request.openingWagerCents,
-    model: 'Blackjack game engine · common seeded one-deck shoes',
-    rules: '1 deck · S17 · 3:2 · DAS · no surrender · 4 hand limit · 75% cut card',
+    model: `Blackjack game engine · common seeded ${shoe.deckCount}-deck shoes`,
+    rules: `${shoe.deckCount} deck${shoe.deckCount === 1 ? '' : 's'} · S17 · 3:2 · DAS · no surrender · 4 hand limit · ${percent(shoe.penetration)} cut card`,
     basicStrategy,
     hitBelow17,
     pairedDifferencePerOpeningWagerCents: pairedSummary.mean,
@@ -103,10 +106,10 @@ export async function compareStrategies(
   }
 }
 
-function createRunner(policy: ComparisonPolicyId, seed: number): StrategyRunner {
+function createRunner(policy: ComparisonPolicyId, seed: number, rules: ShoeRules): StrategyRunner {
   const engineRandom = seededRandom(seed ^ 0xa5a5a5a5)
   const shoeRandom = seededRandom(seed)
-  const game = withSeededRandom(engineRandom, () => createGame())
+  const game = withSeededRandom(engineRandom, () => createGame(undefined, rules))
   game.player.balance = SIMULATION_BANKROLL_CENTS
   let completedShoes = 0
   shuffleCards(game.shoe.cards, shoeRandom)
@@ -227,7 +230,7 @@ function meanAndConfidenceInterval(values: number[]): {
   return { mean, interval: { lower: mean - margin, upper: mean + margin } }
 }
 
-function shuffleCards<T extends { attributes(): { rank: string; suit: string } }>(
+export function shuffleCards<T extends { attributes(): { rank: string; suit: string } }>(
   cards: T[],
   random: () => number,
 ): void {
@@ -245,7 +248,7 @@ function shuffleCards<T extends { attributes(): { rank: string; suit: string } }
   }
 }
 
-function seededRandom(seed: number): () => number {
+export function seededRandom(seed: number): () => number {
   let state = seed >>> 0
   return () => {
     state += 0x6d2b79f5

@@ -1,3 +1,5 @@
+import { cutPosition } from '../shoe'
+
 export interface ShoePenetrationAnalysis {
   totalCards: number
   cardsRemaining: number
@@ -25,7 +27,7 @@ export function analyzeShoePenetration(
   }
 
   const cardsDealt = totalCards - cardsRemaining
-  const cutCardCardsDealt = Math.floor(totalCards * shufflePenetration)
+  const cutCardCardsDealt = cutPosition(totalCards, shufflePenetration)
   const cardsUntilCutCard = Math.max(0, cutCardCardsDealt - cardsDealt)
 
   return {

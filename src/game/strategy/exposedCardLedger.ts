@@ -1,5 +1,5 @@
 import type { CountingSystemId, CountConversion, PublicCard } from './types'
-import { COUNTING_SYSTEMS, countingTag } from './countingSystems'
+import { COUNTING_SYSTEMS, countingTag, startingCount } from './countingSystems'
 
 export interface ObservedCardRecord {
   id: string
@@ -100,7 +100,7 @@ export function calculateCount(
   convention: CountConversion = 'floor',
 ): CountingResult {
   const definition = COUNTING_SYSTEMS[system]
-  let runningCount = definition.initialRunningCount
+  let runningCount = startingCount(system, state.cardsRemainingCapacity / 52)
   const sideCounts: Record<string, number> = {}
 
   if (system === 'ace-five') sideCounts.aceFive = 0
@@ -124,7 +124,7 @@ export function calculateCount(
 
   const trueCount = definition.trueCountSupported && decksRemaining > 0
     ? convertTrueCount(runningCount, decksRemaining, convention)
-    : definition.trueCountSupported ? 0 : null
+    : null
 
   return {
     system,

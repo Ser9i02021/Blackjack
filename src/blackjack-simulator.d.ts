@@ -76,6 +76,7 @@ declare module '@blackjacktrainer/blackjack-simulator' {
   }
 
   interface EngineShoe {
+    drawCard(): EngineCard
     cards: EngineCard[]
     currentCardIndex: number
   }

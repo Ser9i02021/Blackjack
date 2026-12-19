@@ -1,5 +1,5 @@
 import type { PublicCard, CountObservation, CountConversion, CountingSystemId } from './types'
-import { COUNTING_SYSTEMS, countingTag } from './countingSystems'
+import { COUNTING_SYSTEMS, countingTag, startingCount } from './countingSystems'
 
 export interface CountState {
   system: CountingSystemId
@@ -9,6 +9,7 @@ export interface CountState {
   history: Array<{ id: string; rank: string; delta: number }>
   seenCardIds: Set<string>
   cardsRemaining: number
+  capacity: number
   decksRemaining: number
   deckPenetration: number
   trueCount: number | null
@@ -16,17 +17,19 @@ export interface CountState {
 
 export function createCountState(cardsRemaining = 52, system: CountingSystemId = 'hilo'): CountState {
   const definition = COUNTING_SYSTEMS[system]
+  const capacity = 52 * Math.max(1, Math.ceil(cardsRemaining / 52))
   return {
     system,
-    runningCount: definition.initialRunningCount,
+    capacity,
+    runningCount: startingCount(system, capacity / 52),
     observedCards: 0,
     exposedFrequencies: {},
     history: [],
     seenCardIds: new Set<string>(),
     cardsRemaining,
     decksRemaining: cardsRemaining / 52,
-    deckPenetration: 1 - cardsRemaining / 52,
-    trueCount: definition.trueCountSupported ? 0 : null,
+    deckPenetration: 1 - cardsRemaining / capacity,
+    trueCount: definition.trueCountSupported && cardsRemaining > 0 ? 0 : null,
   }
 }
 
@@ -62,8 +65,8 @@ export function observeExposedCards(
   }
 
   const decksRemaining = cardsRemaining / 52
-  const trueCount = COUNTING_SYSTEMS[state.system].trueCountSupported
-    ? cardsRemaining > 0 ? convertTrueCount(runningCount, decksRemaining, convention) : 0
+  const trueCount = COUNTING_SYSTEMS[state.system].trueCountSupported && cardsRemaining > 0
+    ? convertTrueCount(runningCount, decksRemaining, convention)
     : null
 
   return {
@@ -75,7 +78,7 @@ export function observeExposedCards(
     seenCardIds,
     cardsRemaining,
     decksRemaining,
-    deckPenetration: 1 - cardsRemaining / 52,
+    deckPenetration: 1 - cardsRemaining / state.capacity,
     trueCount,
   }
 }
