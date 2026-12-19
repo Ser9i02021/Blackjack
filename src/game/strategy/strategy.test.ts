@@ -46,6 +46,26 @@ function publicTable(hands: HandView[], upcard: string | null = 'T'): TableSnaps
   }
 }
 
+describe('soft 14 against dealer four', () => {
+  it.each([
+    [1, false, 'double'],
+    [2, false, 'hit'],
+    [2, true, 'double'],
+    [6, false, 'hit'],
+    [6, true, 'hit'],
+  ] as const)('selects the chart move for %i decks, H17 = %s', (deckCount, hitSoft17, expected) => {
+    const playerHand = hand([['A', 'h'], ['3', 'd']], 14, true)
+    const state = createPublicGameState(publicTable([playerHand], '4'))
+    for (const lateSurrender of [false, true]) {
+      state.rules = { ...state.rules, deckCount, hitSoft17, lateSurrender, doubleRule: 'any' }
+      playerHand.allowSurrender = lateSurrender
+      expect(recommendBasicStrategy(state, playerHand).action).toBe(expected)
+      state.rules.doubleRule = '9-11'
+      expect(recommendBasicStrategy(state, playerHand).action).toBe('hit')
+    }
+  })
+})
+
 describe('single-deck S17 basic strategy', () => {
   it('stands on hard 16 versus a six', () => {
     const playerHand = hand([['T', 'h'], ['6', 'd']], 16)

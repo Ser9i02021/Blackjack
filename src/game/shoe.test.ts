@@ -111,7 +111,7 @@ describe('multi-deck tables', () => {
     }
     for (const d of deckOptions) {
       expect(move(['6h','Ac','5d','9s','',''], d)).toBe(d <= 2 ? 'double' : 'hit')
-      expect(move(['Ah','4c','3d','9s','',''], d)).toBe(d <= 2 ? 'double' : 'hit')
+      expect(move(['Ah','4c','3d','9s','',''], d)).toBe(d === 1 ? 'double' : 'hit')
       expect(move(['6h','7c','6d','9s','',''], d)).toBe(d <= 2 ? 'split' : 'hit')
     }
   })

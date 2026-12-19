@@ -89,7 +89,9 @@ function totalSymbol(hand: HandView, dealer: number, decks: number, h17: boolean
       if (hand.total === 19) return 'S'
       if (hand.total === 18 && dealer === 9) return 'H'
       if (hand.total === 17 && dealer === 0) return 'H'
-      if (dealer === 2 && (hand.total === 13 || (decks > 2 && hand.total === 14))) return 'H'
+      // A+3 vs 4 is close in two decks. Hit under S17, double under H17.
+      if (dealer === 2 && hand.total === 13) return 'H'
+      if (dealer === 2 && hand.total === 14 && (decks > 2 || !h17)) return 'H'
     }
   }
   const chart = hand.isSoft ? softChart : hardChart
