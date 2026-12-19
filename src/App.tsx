@@ -65,6 +65,8 @@ import { PracticeMenu, type PracticeSession } from './PracticeMenu'
 import { compositionAdvice } from './game/practiceCount'
 import { createPracticeRound, countExamples, presets, validateDeal, type PracticeDeal } from './game/practice'
 import { standardShoe, validShoe, type ShoeRules } from './game/shoe'
+import { standardRules, validRules } from './game/casinoRules'
+import { TableRules } from './TableRules'
 import { ShoePanel } from './ShoePanel'
 
 const money = new Intl.NumberFormat('en-US', {
@@ -137,7 +139,7 @@ function HandCards({ hand }: { hand: HandView }) {
         {hand.busted && <span className="result-chip loss-chip">BUST</span>}
         {hand.winner && !hand.blackjack && !hand.busted && (
           <span className={`result-chip ${hand.winner === 'player' ? 'win-chip' : hand.winner === 'dealer' ? 'loss-chip' : 'push-chip'}`}>
-            {hand.winner === 'player' ? 'WIN' : hand.winner === 'dealer' ? 'LOSS' : 'PUSH'}
+            {hand.surrendered ? 'SURRENDER' : hand.winner === 'player' ? 'WIN' : hand.winner === 'dealer' ? 'LOSS' : 'PUSH'}
           </span>
         )}
       </div>
@@ -146,6 +148,7 @@ function HandCards({ hand }: { hand: HandView }) {
 }
 
 function resultText(hands: HandView[]) {
+  if (hands[0]?.surrendered) return 'SURRENDERED'
   if (hands.some((hand) => hand.blackjack && hand.winner === 'player')) return 'BLACKJACK'
   const wins = hands.filter((hand) => hand.winner === 'player').length
   const losses = hands.filter((hand) => hand.winner === 'dealer').length
@@ -285,7 +288,13 @@ function initialShoe(): ShoeRules {
   const params = new URLSearchParams(location.search)
   if (params.has('practice')) {
     const shared = { deckCount: Number(params.get('decks')), penetration: Number(params.get('cut')) }
-    if (validShoe(shared)) return shared
+    if (validShoe(shared)) {
+      try {
+        const rules: unknown = JSON.parse(params.get('rules') ?? 'null')
+        if (validRules(rules)) return { ...shared, casino: rules }
+      } catch { /* Older practice links use default rules. */ }
+      return shared
+    }
   }
   try {
     const stored: unknown = JSON.parse(localStorage.getItem(shoeKey) ?? 'null')
@@ -417,7 +426,7 @@ function Table({ practice, preferences, initial }: {
     fixedBankrollPercent,
     table.balanceCents,
   ])
-  const currentBetCents = bettingRecommendation.suggestedWagerCents ?? 0
+  const currentBetCents = Math.floor((bettingRecommendation.suggestedWagerCents ?? 0) / 2) * 2
   const canAffordBet = bettingRecommendation.status === 'recommended'
   const activeBetCents = table.hands[0]?.betCents ?? currentBetCents
   const projectedWagerFraction = table.balanceCents > 0
@@ -710,9 +719,14 @@ function Table({ practice, preferences, initial }: {
   }
 
   const countVisible = showCount && coachEnabled && strategyMode !== 'exam' && strategyMode !== 'classic'
-  const shoePanel = <ShoePanel shoe={shoe} stats={shoePenetration} count={countState} hidden={!countVisible}
+  const rules = shoe.casino ?? standardRules
+  const locked = !practice && (!bettingOpen || comparisonRunning)
+  const shoePanel = <>
+    <ShoePanel shoe={shoe} stats={shoePenetration} count={countState} hidden={!countVisible}
     onToggle={coachEnabled && strategyMode !== 'classic' && strategyMode !== 'exam' ? () => setShowCount(!showCount) : undefined}
-    locked={!practice && (!bettingOpen || comparisonRunning)} practice={!!practice} onApply={changeShoe} />
+    locked={locked} practice={!!practice} onApply={(next) => changeShoe({ ...next, casino: rules })} />
+    <TableRules rules={rules} practice={!!practice} locked={locked} onApply={(casino) => changeShoe({ ...shoe, casino })} />
+  </>
 
   return (
     <div className={practice ? 'app-shell practice-table' : 'app-shell'} data-revision={revision}>
@@ -724,7 +738,7 @@ function Table({ practice, preferences, initial }: {
             <p className="brand-subtitle">{shoe.deckCount}-DECK TABLE</p>
           </div>
         </div>
-        <div className="topbar-rule">S17 <span /> 3:2 BLACKJACK <span /> NO JOKERS</div>
+        <div className="topbar-rule">{rules.hitSoft17 ? 'H17' : 'S17'} <span /> {rules.blackjackPayout} BLACKJACK <span /> NO JOKERS</div>
         <div className="bankroll-display">
           <CircleDollarSign size={17} strokeWidth={1.8} aria-hidden="true" />
           <div>
@@ -744,15 +758,6 @@ function Table({ practice, preferences, initial }: {
         <aside className="table-rail" aria-label="Table information">
           {shoePanel}
 
-          <div className="rail-divider" />
-
-          <div className="rail-block rules-block">
-            <span className="eyebrow">TABLE RULES</span>
-            <div className="rule-row"><span>Dealer</span><strong>Stands on 17</strong></div>
-            <div className="rule-row"><span>Blackjack</span><strong>3:2</strong></div>
-            <div className="rule-row"><span>Insurance</span><strong>2:1</strong></div>
-          </div>
-
           <div className="rail-note">
             <ShieldCheck size={16} aria-hidden="true" />
             <span>Practice table. No real-money wagering.</span>
@@ -771,7 +776,7 @@ function Table({ practice, preferences, initial }: {
                 <RotateCcw size={14} aria-hidden="true" /> Replay
               </button>
             ) : (
-              <a className="practice-link" href={`?practice&decks=${shoe.deckCount}&cut=${shoe.penetration}`} target="_blank" rel="noopener">Practice hands ↗</a>
+              <a className="practice-link" href={`?practice&decks=${shoe.deckCount}&cut=${shoe.penetration}&rules=${encodeURIComponent(JSON.stringify(rules))}`} target="_blank" rel="noopener">Practice hands ↗</a>
             )}
             {!practice && <div className="round-stamp">
               <span>ROUND</span>
@@ -822,6 +827,7 @@ function Table({ practice, preferences, initial }: {
               <div className="round-result" role="status">
                 <span className="result-spark">✦</span>
                 <strong>{resultText(table.hands)}</strong>
+                {table.hands[0]?.surrendered && <small>{formatMoney(activeBetCents / 2)} RETURNED</small>}
                 {insuranceTaken && (
                   <small>{table.dealerBlackjack ? 'INSURANCE PAID' : 'INSURANCE LOST'}</small>
                 )}
@@ -911,6 +917,11 @@ function Table({ practice, preferences, initial }: {
                   {actions.includes('split') && (
                     <button type="button" className={`secondary-action ${coachEnabled && strategyMode !== 'exam' && recommendation?.action === 'split' ? 'coach-recommended' : ''}`} onClick={() => makeMove('split')}>
                       <Split size={16} aria-hidden="true" /> SPLIT
+                    </button>
+                  )}
+                  {actions.includes('surrender') && (
+                    <button type="button" className={`secondary-action ${coachEnabled && strategyMode !== 'exam' && recommendation?.action === 'surrender' ? 'coach-recommended' : ''}`} onClick={() => makeMove('surrender')}>
+                      SURRENDER
                     </button>
                   )}
                 </div>
@@ -1223,7 +1234,7 @@ function Table({ practice, preferences, initial }: {
                   )}
                   {exactInsuranceVisible && !insuranceUnaffordable && insuranceAnalysis.evenMoney && (
                     <p className="coach-detailed">
-                      Even-money comparison: {insuranceAnalysis.evenMoney.preferred.replace('-', ' ')}. Locking even money has expected value {formatMoney(Math.round(insuranceAnalysis.evenMoney.insuranceExpectedValuePerMainWager * activeBetCents))} and zero variance per main wager; declining has expected value {formatMoney(Math.round(insuranceAnalysis.evenMoney.declineExpectedValuePerMainWager * activeBetCents))} and variance {insuranceAnalysis.evenMoney.declineVariancePerMainWagerSquared.toFixed(3)} wager². This table does not provide a separate even-money action.
+                      Expected net with insurance {formatMoney(Math.round(insuranceAnalysis.evenMoney.insuranceExpectedValuePerMainWager * activeBetCents))}, without insurance {formatMoney(Math.round(insuranceAnalysis.evenMoney.declineExpectedValuePerMainWager * activeBetCents))}. {rules.blackjackPayout === '3:2' ? 'Insurance locks in an even-money win on this natural.' : 'At 6:5, insurance on a natural does not guarantee even money.'}
                     </p>
                   )}
                   <button type="button" className="coach-details" onClick={() => setExpandedCoach((value) => !value)}>
@@ -1462,9 +1473,9 @@ function Table({ practice, preferences, initial }: {
       </main>
 
       <footer className="table-footer">
-        <span>BLACKJACK PAYS 3:2</span>
-        <span>DEALER STANDS ON 17</span>
-        <span>INSURANCE PAYS 2:1</span>
+        <span>BLACKJACK PAYS {rules.blackjackPayout}</span>
+        <span>DEALER {rules.hitSoft17 ? 'HITS' : 'STANDS ON'} SOFT 17</span>
+        <span>{rules.insurance ? 'INSURANCE PAYS 2:1' : 'NO INSURANCE'}</span>
       </footer>
     </div>
   )

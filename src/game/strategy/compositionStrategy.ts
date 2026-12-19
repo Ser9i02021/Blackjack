@@ -16,7 +16,7 @@ export function compositionNote(hand: HandView): CompositionNote {
     return {
       classification: 'composition-dependent',
       title: 'Hard 16 composition matters',
-      explanation: 'Hands totaling 16 can contain different card ranks. Removing 10-valued cards versus small cards can change hit/stand value; this coach currently gives the conventional S17 basic recommendation and not a composition-dependent EV result.',
+      explanation: 'Hands totaling 16 can contain different card ranks. Removing 10-valued cards versus small cards can change hit/stand value; this coach currently gives the current basic recommendation and not a composition-dependent EV result.',
       ranks,
     }
   }

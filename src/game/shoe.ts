@@ -1,4 +1,7 @@
+import { validRules, type CasinoRules } from './casinoRules'
+
 export interface ShoeRules {
+  casino?: CasinoRules
   deckCount: number
   penetration: number
 }
@@ -17,7 +20,7 @@ export const originalShoe: ShoeRules = { deckCount: 1, penetration: 0.75 }
 
 export function validShoe(value: unknown): value is ShoeRules {
   const shoe = value as Partial<ShoeRules> | null
-  return !!shoe && deckOptions.includes(shoe.deckCount ?? 0) &&
+  return !!shoe && (shoe.casino === undefined || validRules(shoe.casino)) && deckOptions.includes(shoe.deckCount ?? 0) &&
     typeof shoe.penetration === 'number' && shoe.penetration >= 0.25 && shoe.penetration <= 1
 }
 

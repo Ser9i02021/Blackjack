@@ -1,7 +1,7 @@
 import { useRef, useState, type FormEvent } from 'react'
 import { Check, SlidersHorizontal, X } from 'lucide-react'
 import { CountSetup } from './CountSetup'
-import { countExamples, presets, ranks, suits, validateDeal, type PracticeDeal } from './game/practice'
+import { countExamples, presets, ruleExamples, ranks, suits, validateDeal, type PracticeDeal } from './game/practice'
 import { countIndex, signed } from './game/practiceCount'
 import type { ShoeRules } from './game/shoe'
 import './practice.css'
@@ -73,6 +73,16 @@ export function PracticeMenu({ deal, load, shoe }: PracticeSession & { shoe: Sho
           dialog.current?.showModal()
         }}><SlidersHorizontal size={15} aria-hidden="true" />Custom hand</button>
       </div>
+      <label className="rule-examples">Rule examples
+        <select value={ruleExamples.find((example) => example.title === deal.title)?.title ?? ''}
+          onChange={(e) => {
+            const example = ruleExamples.find((item) => item.title === e.target.value)
+            if (example) load(example)
+          }}>
+          <option value="" disabled>Choose a hand…</option>
+          {ruleExamples.map((example) => <option key={example.title}>{example.title}</option>)}
+        </select>
+      </label>
       <div className="practice-info">
         <span>Starting balance <b>${(deal.bankroll / 100).toFixed(2)}</b></span>
         <span>Initial wager <b>${(deal.wager / 100).toFixed(2)}</b></span>

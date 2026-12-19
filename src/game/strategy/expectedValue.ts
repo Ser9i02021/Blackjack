@@ -1,3 +1,4 @@
+import { canDoubleTotal, payoutRate } from '../casinoRules'
 import { legalPlayActions, type HandView } from '../blackjack'
 import type { PublicGameState } from './types'
 
@@ -465,7 +466,9 @@ export function analyzeCompositionTable(
   const tableState: PublicGameState = {
     ...publicState,
     // Hypothetical table rows use a one-cent unit independent of live funds.
-    bankrollCents: 1,
+    bankrollCents: publicState.rules.maxSplitHands * 2,
+    hands: [],
+    focusedHandIndex: 0,
     dealerUpcard: { id: 'composition-table-upcard', rank: upcard, suit: null },
     dealerCardsVisible: [{ id: 'composition-table-upcard', rank: upcard, suit: null }],
     stage: 'playing',
@@ -652,10 +655,11 @@ export function analyzeComposition(
     publicState.rules.hitSoft17,
     holePosterior,
     hand.blackjack,
+    payoutRate(publicState.rules.blackjackPayout),
   )
   const initialTotal = totalAndSoft(initial.low, initial.aces).total
   const actions: ActionEV[] = [stand]
-  if (!hand.blackjack && initialTotal < 21) {
+  if (!hand.blackjack && initialTotal < 21 && (legal.includes('hit') || publicState.rules.hitSplitAces)) {
     actions.push(hitAction(
       composition,
       normalizedUpcard,
@@ -670,6 +674,7 @@ export function analyzeComposition(
   if (
     !hand.blackjack &&
     legal.includes('double') &&
+    canDoubleTotal(publicState.rules.doubleRule, initialTotal, hand.isSoft) &&
     hand.cards.length === 2 &&
     (!hand.fromSplit || publicState.rules.doubleAfterSplit)
   ) {
@@ -683,7 +688,7 @@ export function analyzeComposition(
     ))
   }
   if (
-    hand.allowSurrender &&
+    !hand.fromSplit && hand.allowSurrender &&
     publicState.rules.lateSurrender &&
     publicState.stage === 'playing' &&
     hand.cards.length === 2 &&
@@ -698,7 +703,8 @@ export function analyzeComposition(
     })
   }
   const pairRank = splitPairRank(hand)
-  const splitDepthAllowed = hand.splitCount < publicState.rules.maxSplitHands - 1 &&
+  const splitDepthAllowed = publicState.hands.length < publicState.rules.maxSplitHands &&
+    hand.splitCount < publicState.rules.maxSplitHands - 1 &&
     (!hand.fromAceSplit || publicState.rules.resplitAces)
   let splitUnavailable = false
   if (legal.includes('split') && pairRank && splitDepthAllowed) {
@@ -744,6 +750,7 @@ function standAction(
   hitSoft17: boolean,
   holePosterior: number[],
   natural = false,
+  naturalRate = 1.5,
 ): ActionEV {
   const { total } = totalAndSoft(low, aces)
   const dealer = dealerDistributionGivenHole(composition, upcard, holePosterior, hitSoft17)
@@ -753,7 +760,7 @@ function standAction(
       lose: 0,
       push: dealer.blackjack,
       bust: 0,
-      ev: (1 - dealer.blackjack) * 1.5,
+      ev: (1 - dealer.blackjack) * naturalRate,
     }
     : outcomeAgainstDealer(total, dealer)
   return {
@@ -901,11 +908,10 @@ interface SplitHandState {
   splitCount: number
   fromSplit: boolean
   fromAceSplit: boolean
-  natural: boolean
   wagerUnits: number
+  wagerCents: number
   finished: boolean
   busted: boolean
-  surrendered: boolean
 }
 
 interface RoundValue {
@@ -928,7 +934,7 @@ function addWeightedRoundValue(result: RoundValue, value: RoundValue, weight: nu
   result.bust += value.bust * weight
 }
 
-function createSplitHand(rank: CardRank, splitCount: number): SplitHandState {
+function createSplitHand(rank: CardRank, splitCount: number, wagerCents: number): SplitHandState {
   const ace = rank === 'A'
   return {
     low: ace ? 1 : rankValue(rank),
@@ -939,11 +945,10 @@ function createSplitHand(rank: CardRank, splitCount: number): SplitHandState {
     splitCount,
     fromSplit: true,
     fromAceSplit: ace,
-    natural: false,
     wagerUnits: 1,
+    wagerCents,
     finished: false,
     busted: false,
-    surrendered: false,
   }
 }
 
@@ -965,8 +970,8 @@ function analyzeSplitAction(
   if (!pairRank) throw new Error('Split EV requires a visible, value-matched pair.')
   if (composition.reduce((sum, count) => sum + count, 0) <= 2) return null
   const initialDepth = hand.splitCount + 1
-  const original = createSplitHand(pairRank, initialDepth)
-  const sibling = createSplitHand(pairRank, initialDepth)
+  const original = createSplitHand(pairRank, initialDepth, hand.betCents)
+  const sibling = createSplitHand(pairRank, initialDepth, hand.betCents)
   const hands = [original, sibling]
   const memo = new Map<string, RoundValue>()
   let result: RoundValue
@@ -1024,8 +1029,9 @@ function splitDealCards(
         : null,
     }
     const nextHands = hands.map((current, index) => index === handIndex ? drawnHand : current)
-    const next = handIndex + 1 < hands.length
-      ? splitDealCards(nextHands, handIndex + 1, branch.composition, branch.holePosterior, upcard, publicState, memo)
+    const nextIndex = nextHands.findIndex((h) => h.cardCount === 1)
+    const next = nextIndex >= 0
+      ? splitDealCards(nextHands, nextIndex, branch.composition, branch.holePosterior, upcard, publicState, memo)
       : solveSplitRound(nextHands, branch.composition, branch.holePosterior, upcard, publicState, memo)
     addWeightedRoundValue(result, next, branch.probability)
   }
@@ -1045,8 +1051,8 @@ function solveSplitRound(
     holePosterior.map((value) => value.toPrecision(12)).join(','),
     hands.map((hand) => [
       hand.low, hand.aces, hand.cardCount, hand.splitCount, Number(hand.fromSplit),
-      hand.splitCardValue, hand.pairValue, Number(hand.fromAceSplit), Number(hand.natural), hand.wagerUnits,
-      Number(hand.finished), Number(hand.busted), Number(hand.surrendered),
+      hand.splitCardValue, hand.pairValue, Number(hand.fromAceSplit), hand.wagerUnits,
+      Number(hand.finished), Number(hand.busted),
     ].join(':')).join(';'),
   ].join('|')
   const cached = memo.get(key)
@@ -1061,12 +1067,17 @@ function solveSplitRound(
   }
 
   const current = hands[handIndex]
-  const total = totalAndSoft(current.low, current.aces).total
+  const { total, soft } = totalAndSoft(current.low, current.aces)
   const isPair = current.cardCount === 2 && current.pairValue !== null
   const pairRank = isPair && current.pairValue !== null
     ? current.pairValue === 11 ? 'A' : normalizeRank(String(current.pairValue))
     : null
-  const splitAllowed = pairRank !== null &&
+  // The first unit is already committed. Re-splits and doubles need
+  // enough remaining chips to place one more unit.
+  const committed = hands.reduce((sum, h) => sum + h.wagerUnits, 0)
+  const canAddWager = publicState.bankrollCents >= committed * current.wagerCents
+  const splitAllowed = canAddWager && pairRank !== null &&
+    hands.length + Math.max(0, publicState.hands.length - 1) < publicState.rules.maxSplitHands &&
     current.splitCount < publicState.rules.maxSplitHands - 1 &&
     (!current.fromAceSplit || publicState.rules.resplitAces)
   const aceLocked = current.fromAceSplit &&
@@ -1109,7 +1120,8 @@ function solveSplitRound(
     choices.push(hitValue)
   }
 
-  const canDouble = canDraw && current.cardCount === 2 &&
+  const canDouble = canAddWager && canDraw && current.cardCount === 2 &&
+    canDoubleTotal(publicState.rules.doubleRule, total, soft) &&
     (!current.fromSplit || publicState.rules.doubleAfterSplit)
   if (canDouble) {
     const doubleValue = emptyRoundValue()
@@ -1133,19 +1145,10 @@ function solveSplitRound(
   }
 
   if (splitAllowed && pairRank && composition.reduce((sum, count) => sum + count, 0) > 2) {
-    const splitHand = { ...createSplitHand(pairRank, current.splitCount + 1), wagerUnits: current.wagerUnits }
+    const splitHand = { ...createSplitHand(pairRank, current.splitCount + 1, current.wagerCents), wagerUnits: current.wagerUnits }
     const splitSibling = { ...splitHand }
-    const splitHands = [...hands.slice(0, handIndex), splitHand, splitSibling, ...hands.slice(handIndex + 1)]
+    const splitHands = [...replaceSplitHand(hands, handIndex, splitHand), splitSibling]
     choices.push(splitDealCards(splitHands, handIndex, composition, holePosterior, upcard, publicState, memo))
-  }
-
-  if (current.cardCount === 2 && publicState.rules.lateSurrender) {
-    const surrenderHands = replaceSplitHand(hands, handIndex, {
-      ...current,
-      finished: true,
-      surrendered: true,
-    })
-    choices.push(solveSplitRound(surrenderHands, composition, holePosterior, upcard, publicState, memo))
   }
 
   const value = choices.reduce((best, candidate) => candidate.ev > best.ev ? candidate : best)
@@ -1171,11 +1174,6 @@ function settleSplitRound(
   const dealer = dealerDistributionGivenHole(composition, upcard, holePosterior, hitSoft17)
   const result = emptyRoundValue()
   for (const hand of hands) {
-    if (hand.surrendered) {
-      result.ev -= 0.5 * hand.wagerUnits
-      result.lose += 1
-      continue
-    }
     if (hand.busted) {
       result.ev -= hand.wagerUnits
       result.lose += 1
@@ -1184,14 +1182,7 @@ function settleSplitRound(
     }
 
     const total = totalAndSoft(hand.low, hand.aces).total
-    const settled = hand.natural
-      ? {
-        win: 1 - dealer.blackjack,
-        lose: 0,
-        push: dealer.blackjack,
-        ev: (1 - dealer.blackjack) * 1.5,
-      }
-      : outcomeAgainstDealer(total, dealer)
+    const settled = outcomeAgainstDealer(total, dealer)
     result.ev += settled.ev * hand.wagerUnits
     result.win += settled.win
     result.lose += settled.lose

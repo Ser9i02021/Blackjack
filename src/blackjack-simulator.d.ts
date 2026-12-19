@@ -39,11 +39,13 @@ declare module '@blackjacktrainer/blackjack-simulator' {
 
   interface EngineCard {
     attributes(): CardAttributes
+    flip(): void
     showingFace: boolean
     value: number
   }
 
   interface EngineHand {
+    incrementTotalsForCard(card: EngineCard): void
     allowDouble: boolean
     allowSplit: boolean
     allowSurrender: boolean

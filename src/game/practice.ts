@@ -19,12 +19,45 @@ export interface PracticeDeal {
 
 const aces: PracticeDeal = {
   title: 'Split available',
-  hint: 'With $10 left, you can match the $10 wager. Look for Split among the four actions.',
+  hint: 'With $10 left, you can match the $10 wager. Look for Split in the action panel.',
   cards: ['Ah', '3c', 'As', '9d', '8h', '6d'],
   bankroll: 2000,
   wager: 1000,
   seed: 21,
 }
+
+export const ruleExamples: PracticeDeal[] = [
+  {
+    ...aces, title: 'Natural blackjack', bankroll: 10000,
+    cards: ['Ah', '6c', 'Ks', '9d', '8s', '4h'],
+    hint: 'Start with $100. A $10 blackjack leaves you with $115 at 3:2 or $112 at 6:5.',
+  },
+  {
+    ...aces, title: 'Dealer soft 17', bankroll: 10000,
+    cards: ['Th', '6c', '8s', 'Ad', '4h', '3d'],
+    hint: 'Stand on 18. The dealer has A + 6. You win against S17. Under H17 the dealer draws a four for 21.',
+  },
+  {
+    ...aces, title: 'Late surrender', bankroll: 10000,
+    cards: ['Th', 'Tc', '6s', '9d', '4h', '8d'],
+    hint: 'Enable late surrender. Surrender hard 16 against a ten to recover $5 of your $10 wager.',
+  },
+  {
+    ...aces, title: 'Double after split', bankroll: 10000,
+    cards: ['8h', '6c', '8s', '9d', '3h', '2d'],
+    hint: 'Split the eights. On the first hand you have 11. Check whether Double is available.',
+  },
+  {
+    ...aces, title: 'Insurance', bankroll: 10000,
+    cards: ['Ah', 'Ac', 'Ks', '9d', '4h', '8d'],
+    hint: 'Your blackjack beats the dealer’s 20. Compare your balance with and without insurance at each payout.',
+  },
+  {
+    ...aces, title: 'Soft 18 vs 2', bankroll: 10000,
+    cards: ['Ah', '2c', '7s', '9d', '3h', '8d'],
+    hint: 'With two or more decks and doubling on any two cards, compare the coach’s advice. Stand under S17 and double under H17.',
+  },
+]
 
 export const countPresets: PracticeDeal[] = [-3, 3].map((running) => ({
   title: running < 0 ? 'Low count' : 'High count',
@@ -37,12 +70,12 @@ export const presets: PracticeDeal[] = [
   aces,
   {
     ...aces, title: 'One cent short', bankroll: 1999,
-    hint: 'With $9.99 left, you cannot match the $10 wager. Expect Hit and Stand only. The coach should suggest Hit.',
+    hint: 'With $9.99 left, you cannot match the $10 wager. The coach should suggest Hit.',
   },
   {
     ...aces, title: 'Third ace', bankroll: 10000,
     cards: ['Ah', '3c', 'As', '9d', '8h', 'Ad'],
-    hint: 'Choose Split. The second hand gets another ace. Both hands should finish without a second split prompt.',
+    hint: 'Choose Split. The second hand gets another ace. To split again, enable Resplit aces and allow at least three hands.',
   },
 ]
 

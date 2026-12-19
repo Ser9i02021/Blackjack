@@ -3,6 +3,7 @@ import { beginHand, createGame, playAction, prepareNextHand, snapshotGame, type 
 import { recommendBasicStrategy } from '../strategy/basicStrategy'
 import { createPublicGameState } from '../strategy/publicGameState'
 import type { StrategyAction } from '../strategy/types'
+import { standardRules, ruleSummary } from '../casinoRules'
 import { originalShoe, percent, type ShoeRules } from '../shoe'
 
 export type ComparisonPolicyId = 'basic-strategy' | 'hit-below-17'
@@ -98,7 +99,7 @@ export async function compareStrategies(
     shoes: request.shoes,
     openingWagerCents: request.openingWagerCents,
     model: `Blackjack game engine · common seeded ${shoe.deckCount}-deck shoes`,
-    rules: `${shoe.deckCount} deck${shoe.deckCount === 1 ? '' : 's'} · S17 · 3:2 · DAS · no surrender · 4 hand limit · ${percent(shoe.penetration)} cut card`,
+    rules: `${shoe.deckCount} deck${shoe.deckCount === 1 ? '' : 's'} · ${ruleSummary(shoe.casino ?? standardRules)} · ${percent(shoe.penetration)} cut card`,
     basicStrategy,
     hitBelow17,
     pairedDifferencePerOpeningWagerCents: pairedSummary.mean,
@@ -182,7 +183,7 @@ function chooseAction(
 }
 
 function toPlayerAction(action: StrategyAction): PlayerAction {
-  if (action === 'hit' || action === 'stand' || action === 'double' || action === 'split') return action
+  if (action === 'hit' || action === 'stand' || action === 'double' || action === 'split' || action === 'surrender') return action
   throw new Error(`Unsupported action "${action}" in the basic-strategy comparison policy.`)
 }
 

@@ -1,3 +1,4 @@
+import { standardRules } from '../casinoRules'
 import { originalShoe } from '../shoe'
 import type { CardView, TableSnapshot } from '../blackjack'
 import type { PublicCard, PublicGameState } from './types'
@@ -22,14 +23,8 @@ export function createPublicGameState(table: TableSnapshot): PublicGameState {
   return {
     rules: {
       deckCount,
-      hitSoft17: false,
-      blackjackPayout: '3:2',
-      doubleAfterSplit: true,
-      maxSplitHands: 4,
-      resplitAces: false,
+      ...(table.shoeRules?.casino ?? standardRules),
       hitSplitAces: false,
-      lateSurrender: false,
-      insurance: true,
       insurancePayout: '2:1',
       shufflePenetration: penetration,
     },

@@ -1,0 +1,42 @@
+.rule-settings { grid-column: 1/-1; margin-top: 12px; }
+.rules-trigger {
+  width: 100%; display: flex; justify-content: space-between; align-items: center;
+  padding: 10px 12px; border-radius: 6px; color: var(--felt-deep); text-align: left;
+  border: 1px solid #a7b9ab; background: var(--paper-bright); font: 700 15px 'Space Grotesk', sans-serif;
+  cursor: pointer;
+}
+.rules-trigger small { display: block; font: 500 12px 'DM Sans', sans-serif; margin-top: 3px; }
+.rules-trigger:hover:enabled { background: #e2ebdf; border-color: var(--felt); }
+.rules-trigger:disabled { cursor: default; background: transparent; }
+.rules-trigger:disabled svg { opacity: .35; }
+.rules-editor { width: min(480px,94vw); text-align: left; }
+.rules-editor fieldset, .rule-options {
+  border: none; display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 8px;
+  margin: 17px 0 0; padding: 0; min-width: 0;
+}
+.rules-editor legend { padding: 0 0 7px; font-weight: 700; font-size: 14px; }
+.rules-editor fieldset label, .rule-options label {
+  display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 600; cursor: pointer;
+}
+.rules-editor fieldset label {
+  border-radius: 6px; border: 1px solid #b4c4b5; padding: 10px 8px; justify-content: center;
+}
+.rules-editor fieldset label:has(:checked) { background: #e2efe4; border-color: var(--felt); color: var(--felt-deep); }
+.rules-editor input { accent-color: var(--felt); width: 16px; height: 16px; margin: 0; flex-shrink: 0; }
+.rules-editor .editor-fields { margin: 18px 0; align-items: end; }
+.rules-editor .editor-fields select { font-size: 14px; }
+.rules-editor p { margin: 8px 0 12px; }
+.rule-options { gap: 12px 8px; }
+.rule-options label:has(:disabled) { opacity: .55; cursor: default; }
+.rules-note { padding: 10px 12px; color: var(--felt-deep); background: #e8eee4; border-radius: 6px; font-size: 13px; line-height: 1.45; }
+.rules-buttons { display: flex; margin-top: 16px; gap: 16px; }
+.rules-buttons button:first-child { color: var(--felt-deep); cursor: pointer; background: transparent; border: 0; flex-shrink: 0; font-weight: 600; }
+.rule-examples { display: grid; gap: 4px; font-size: 12px; font-weight: 700; margin-top: 10px; }
+.rule-examples select { width: 100%; min-width: 0; color: var(--felt-deep); background: var(--paper-bright); padding: 8px 5px; border: 1px solid #bfcabe; border-radius: 5px; font-size: 13px; }
+.app-shell .play-actions { flex-wrap: wrap; }
+@media (width <= 480px) {
+  .practice-editor.rules-editor { padding: 16px; }
+  .rules-editor .editor-fields { gap: 6px; }
+  .rules-editor .editor-fields select { font-size: 13px; padding: 8px 3px; }
+  .rule-options label, .rules-editor fieldset label { font-size: 12px; gap: 5px; }
+}

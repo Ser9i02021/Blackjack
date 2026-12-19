@@ -112,7 +112,7 @@ export function writeTrainingProgress(
 
 function toPlayerAction(action: StrategyAction | null): PlayerAction | null {
   if (action === 'decline-insurance') return 'declineInsurance'
-  if (action === 'hit' || action === 'stand' || action === 'double' || action === 'split' || action === 'insure') {
+  if (action === 'hit' || action === 'stand' || action === 'double' || action === 'split' || action === 'surrender' || action === 'insure') {
     return action
   }
   return null

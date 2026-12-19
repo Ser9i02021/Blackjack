@@ -108,7 +108,7 @@ export function evaluateCountDeviations(
     return {
       status: 'no-rule-matched-table',
       tableId: null,
-      message: `No count-deviation table is verified for this table’s ${activeDeckCount === 1 ? 'one' : activeDeckCount}-deck S17/DAS/3:2 rules. The Illustrious 18 reference is not applied.`,
+      message: `No count-deviation table is verified for this table’s ${activeDeckCount === 1 ? 'one' : activeDeckCount}-deck ${activeHitSoft17 ? 'H17' : 'S17'}/${activeDoubleAfterSplit ? 'DAS' : 'no DAS'}/${publicState.rules.blackjackPayout} rules. The Illustrious 18 reference is not applied.`,
     }
   }
 

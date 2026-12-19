@@ -1,3 +1,4 @@
+import { payoutRate } from '../casinoRules'
 import type { HandView } from '../blackjack'
 import type { PublicGameState } from './types'
 import { composeRemainingDeck } from './expectedValue'
@@ -45,7 +46,7 @@ export function analyzeInsuranceOpportunity(
   const action = isProfitable ? 'insure' : 'decline-insurance'
 
   const evenMoney = hand?.blackjack
-    ? analyzeEvenMoney(tenCardProbability)
+    ? analyzeEvenMoney(tenCardProbability, payoutRate(publicState.rules.blackjackPayout))
     : null
 
   return {
@@ -67,12 +68,12 @@ export function analyzeInsuranceOpportunity(
   }
 }
 
-function analyzeEvenMoney(tenCardProbability: number): EvenMoneyAnalysis {
-  const insuranceExpectedValuePerMainWager = 1
-  const declineExpectedValuePerMainWager = 1.5 * (1 - tenCardProbability)
-  const insuranceVariancePerMainWagerSquared = 0
+function analyzeEvenMoney(tenCardProbability: number, rate: number): EvenMoneyAnalysis {
+  const insuranceExpectedValuePerMainWager = tenCardProbability + (1 - tenCardProbability) * (rate - 0.5)
+  const declineExpectedValuePerMainWager = rate * (1 - tenCardProbability)
+  const insuranceVariancePerMainWagerSquared = tenCardProbability * (1 - tenCardProbability) * (1.5 - rate) ** 2
   const declineVariancePerMainWagerSquared =
-    tenCardProbability * (1 - tenCardProbability) * 1.5 ** 2
+    tenCardProbability * (1 - tenCardProbability) * rate ** 2
   const difference = insuranceExpectedValuePerMainWager - declineExpectedValuePerMainWager
 
   return {

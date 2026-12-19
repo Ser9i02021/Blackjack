@@ -1,3 +1,4 @@
+import type { DoubleRule, Payout } from '../casinoRules'
 import type { HandView, TableSnapshot } from '../blackjack'
 
 export type StrategyMode = 'classic' | 'basic' | 'composition' | 'card-counting' | 'mathematical-analysis' | 'exam'
@@ -16,13 +17,14 @@ export interface PublicGameState {
   rules: {
     deckCount: number
     hitSoft17: boolean
-    blackjackPayout: '3:2'
+    blackjackPayout: Payout
+    doubleRule?: DoubleRule
     doubleAfterSplit: boolean
     maxSplitHands: number
     resplitAces: boolean
     hitSplitAces: boolean
     lateSurrender: boolean
-    insurance: true
+    insurance: boolean
     insurancePayout: '2:1'
     shufflePenetration: number
   }
