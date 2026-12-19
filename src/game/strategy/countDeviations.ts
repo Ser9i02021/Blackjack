@@ -100,13 +100,15 @@ export function evaluateCountDeviations(
   const exactReferenceMatch =
     activeDeckCount === ILLUSTRIOUS_18_REFERENCE.rules.deckCount &&
     activeHitSoft17 === ILLUSTRIOUS_18_REFERENCE.rules.hitSoft17 &&
-    activeDoubleAfterSplit === ILLUSTRIOUS_18_REFERENCE.rules.doubleAfterSplit
+    activeDoubleAfterSplit === ILLUSTRIOUS_18_REFERENCE.rules.doubleAfterSplit &&
+    publicState.rules.lateSurrender === ILLUSTRIOUS_18_REFERENCE.rules.surrender &&
+    publicState.rules.resplitAces === ILLUSTRIOUS_18_REFERENCE.rules.resplitAces
 
   if (!exactReferenceMatch) {
     return {
       status: 'no-rule-matched-table',
       tableId: null,
-      message: 'No count-deviation table is verified for this table’s one-deck S17/DAS/3:2 rules. The Illustrious 18 reference is not applied.',
+      message: `No count-deviation table is verified for this table’s ${activeDeckCount === 1 ? 'one' : activeDeckCount}-deck S17/DAS/3:2 rules. The Illustrious 18 reference is not applied.`,
     }
   }
 

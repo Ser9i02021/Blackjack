@@ -6,6 +6,7 @@ import {
   Minus,
   Plus,
   ShieldCheck,
+  RotateCcw,
   Split,
 } from 'lucide-react'
 import {
@@ -23,6 +24,7 @@ import { compositionNote } from './game/strategy/compositionStrategy'
 import { calculateCount, createShoeObservationState, observePublicCards, resetShoeObservation } from './game/strategy/exposedCardLedger'
 import { COUNTING_SYSTEMS } from './game/strategy/countingSystems'
 import {
+  limitedAnalysis,
   analyzeCompositionTable,
   analyzeObservableActions,
   compareDealerRules,
@@ -59,6 +61,11 @@ import {
 import { Event } from '@blackjacktrainer/blackjack-simulator'
 import type { CountingSystemId, StrategyMode, StrategyRecommendation } from './game/strategy/types'
 import './App.css'
+import { PracticeMenu, type PracticeSession } from './PracticeMenu'
+import { compositionAdvice } from './game/practiceCount'
+import { createPracticeRound, countExamples, presets, validateDeal, type PracticeDeal } from './game/practice'
+import { standardShoe, validShoe, type ShoeRules } from './game/shoe'
+import { ShoePanel } from './ShoePanel'
 
 const money = new Intl.NumberFormat('en-US', {
   style: 'currency',
@@ -272,8 +279,54 @@ function FinalProfitDistributionChart({ metrics }: { metrics: BankrollRiskMetric
   )
 }
 
+const shoeKey = 'blackjack-shoe-v1'
+
+function initialShoe(): ShoeRules {
+  const params = new URLSearchParams(location.search)
+  if (params.has('practice')) {
+    const shared = { deckCount: Number(params.get('decks')), penetration: Number(params.get('cut')) }
+    if (validShoe(shared)) return shared
+  }
+  try {
+    const stored: unknown = JSON.parse(localStorage.getItem(shoeKey) ?? 'null')
+    if (validShoe(stored)) return stored
+  } catch { /* Storage is optional for the standalone game. */ }
+  return standardShoe
+}
+
 function App() {
-  const [game] = useState(createGame)
+  const [round, setRound] = useState(() => ({ deal: presets[0], id: 0, shoe: initialShoe() }))
+  const [memory] = useState(() => {
+    const values = new Map<string, string>()
+    return {
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, value: string) => { values.set(key, value) },
+    }
+  })
+  const practice = new URLSearchParams(location.search).has('practice') || document.documentElement.hasAttribute('data-practice')
+  if (!practice) {
+    let preferences: Pick<Storage, 'getItem' | 'setItem'> = memory
+    try { preferences = localStorage } catch { /* Use session memory. */ }
+    return <Table initial={round.shoe} preferences={preferences} />
+  }
+
+  function load(deal: PracticeDeal, shoe = round.shoe) {
+    setRound((previous) => ({ deal, id: previous.id + 1, shoe }))
+  }
+  return <Table key={round.id} initial={round.shoe} practice={{ deal: round.deal, load }} preferences={memory} />
+}
+
+function Table({ practice, preferences, initial }: {
+  initial: ShoeRules
+  practice?: PracticeSession
+  preferences: Pick<Storage, 'getItem' | 'setItem'>
+}) {
+  const [{ game, history, shoe }, setMachine] = useState(() => ({
+    shoe: initial,
+    ...(practice ? createPracticeRound(practice.deal, initial) : { game: createGame(undefined, initial), history: [] }),
+  }))
+  const capacity = shoe.deckCount * 52
+  const countPractice = !!practice?.deal.target
   const [revision, setRevision] = useState(0)
   const [betDollars, setBetDollars] = useState(10)
   const [minimumBetDollars, setMinimumBetDollars] = useState(10)
@@ -289,10 +342,10 @@ function App() {
     initialWagerCents: number
     insuranceWagerCents: number
   } | null>(null)
-  const [roundNumber, setRoundNumber] = useState(0)
+  const [roundNumber, setRoundNumber] = useState(practice ? 1 : 0)
   const [insuranceTaken, setInsuranceTaken] = useState(false)
   const [notice, setNotice] = useState('')
-  const [trainingLoad] = useState(() => readTrainingProgress(localStorage))
+  const [trainingLoad] = useState(() => readTrainingProgress(preferences))
   const [trainingProgress, setTrainingProgress] = useState<TrainingProgress>(trainingLoad.progress)
   const [trainingStorageNotice, setTrainingStorageNotice] = useState(trainingLoad.error)
   const [comparisonShoes, setComparisonShoes] = useState(100)
@@ -307,21 +360,23 @@ function App() {
     correct: boolean | null
     scored: boolean
   } | null>(null)
-  const [coachEnabled, setCoachEnabled] = useState(() => localStorage.getItem('blackjack-coach-enabled') !== 'false')
+  const [coachEnabled, setCoachEnabled] = useState(() => preferences.getItem('blackjack-coach-enabled') !== 'false')
   const [strategyMode, setStrategyMode] = useState<StrategyMode>(() => {
-    const stored = localStorage.getItem('blackjack-strategy-mode')
+    const stored = preferences.getItem('blackjack-strategy-mode')
+    if (countPractice && stored !== 'mathematical-analysis') return 'card-counting'
     return stored === 'basic' || stored === 'composition' || stored === 'card-counting' || stored === 'mathematical-analysis' || stored === 'classic' || stored === 'exam'
       ? stored
       : 'basic'
   })
   const [showCount, setShowCount] = useState(() => {
-    const saved = localStorage.getItem('blackjack-show-count')
+    if (countPractice) return true
+    const saved = preferences.getItem('blackjack-show-count')
     if (saved !== null) return saved === 'true'
-    const mode = localStorage.getItem('blackjack-strategy-mode')
-    return mode === 'card-counting' || mode === 'mathematical-analysis'
+    return true
   })
   const [countingSystem, setCountingSystemState] = useState<CountingSystemId>(() => {
-    const stored = localStorage.getItem('blackjack-counting-system')
+    if (countPractice) return 'hilo'
+    const stored = preferences.getItem('blackjack-counting-system')
     return stored && stored in COUNTING_SYSTEMS ? stored as CountingSystemId : 'hilo'
   })
   const [expandedCoach, setExpandedCoach] = useState(false)
@@ -330,7 +385,12 @@ function App() {
     key: string
     table: CompositionEVTable
   } | null>(null)
-  const [observationState, setObservationState] = useState(() => createShoeObservationState(52, 52, 1))
+  const [observationState, setObservationState] = useState(() => {
+    const empty = createShoeObservationState(capacity, capacity, 1)
+    if (!practice) return empty
+    const initial = createPublicGameState(snapshotGame(game))
+    return observePublicCards(empty, [...history, ...publicExposedCards(initial)], initial.cardsRemaining)
+  })
   const table = useMemo(() => {
     void revision
     return snapshotGame(game)
@@ -380,10 +440,10 @@ function App() {
 
   useEffect(() => {
     const onShuffle = () => {
-      setObservationState((current) => resetShoeObservation(current, 52, 52))
+      setObservationState((current) => resetShoeObservation(current, capacity, capacity))
     }
     const onReset = () => {
-      setObservationState(createShoeObservationState(52, 52, 1))
+      setObservationState(createShoeObservationState(capacity, capacity, 1))
     }
 
     game.on(Event.Shuffle, onShuffle)
@@ -392,7 +452,7 @@ function App() {
       game.removeListener(Event.Shuffle, onShuffle)
       game.removeListener(Event.ResetState, onReset)
     }
-  }, [game])
+  }, [game, capacity])
 
   const countState = useMemo(
     () => calculateCount(observationState, countingSystem),
@@ -400,8 +460,8 @@ function App() {
   )
 
   useEffect(() => {
-    localStorage.setItem('blackjack-show-count', String(showCount))
-  }, [showCount])
+    preferences.setItem('blackjack-show-count', String(showCount))
+  }, [showCount, preferences])
 
   const focusedHand = table.hands[table.focusedHandIndex]
   const playingHand = table.stage === 'playing' ? focusedHand : undefined
@@ -409,10 +469,12 @@ function App() {
     ? analyzeInsuranceOpportunity(publicState, focusedHand ?? null)
     : null
   const exactInsuranceVisible = strategyMode !== 'card-counting' || showCount
-  const insuranceRecommendedAction = exactInsuranceVisible
+  const insuranceUnaffordable = !actions.includes('insure')
+  const insuranceRecommendedAction = exactInsuranceVisible && !insuranceUnaffordable
     ? insuranceAnalysis?.action ?? 'decline-insurance'
     : 'decline-insurance'
-  const deviationEvaluation = playingHand
+  const usePracticeEV = countPractice && table.cardsRemaining > 0 && coachEnabled && (strategyMode === 'mathematical-analysis' || strategyMode === 'card-counting')
+  const deviationEvaluation = playingHand && !usePracticeEV
     ? evaluateCountDeviations(publicState, countState, playingHand)
     : null
   let recommendation: StrategyRecommendation | null = null
@@ -420,38 +482,43 @@ function App() {
   if (strategyMode !== 'classic' && playingHand) {
     recommendation = recommendBasicStrategy(publicState, playingHand)
   }
+  if (playingHand && table.cardsRemaining === 0) recommendation = null
   const composition = playingHand ? compositionNote(playingHand) : null
+  const wantsEV = coachEnabled && (usePracticeEV || strategyMode === 'mathematical-analysis')
+  // A very short experimental shoe can run out mid-round. The solver
+  // assumes normal play to settlement, so avoid claiming exact values here.
+  const canAnalyze = wantsEV && table.cardsRemaining >= 10
   const evAnalysis = useMemo(() => (
-    strategyMode === 'mathematical-analysis' && playingHand
-      ? analyzeObservableActions(publicState, playingHand)
+    canAnalyze && playingHand
+      ? limitedAnalysis(() => analyzeObservableActions(publicState, playingHand))
       : null
-  ), [strategyMode, publicState, playingHand])
+  ), [canAnalyze, publicState, playingHand])
+  const basicMove = recommendation?.action
+  if (usePracticeEV && recommendation && evAnalysis) {
+    recommendation = compositionAdvice(recommendation, evAnalysis)
+  }
+  const compareRules = strategyMode === 'mathematical-analysis' && !!evAnalysis
   const dealerRuleComparison = useMemo(() => (
-    strategyMode === 'mathematical-analysis' && playingHand
-      ? compareDealerRules(publicState, playingHand)
+    compareRules && playingHand
+      ? limitedAnalysis(() => compareDealerRules(publicState, playingHand)) ?? []
       : []
-  ), [strategyMode, publicState, playingHand])
+  ), [compareRules, publicState, playingHand])
   const shoePenetration = analyzeShoePenetration(
     publicState.rules.deckCount,
     table.cardsRemaining,
     publicState.rules.shufflePenetration,
   )
   const removalEffects = useMemo(() => (
-    strategyMode === 'mathematical-analysis' && playingHand
-      ? effectOfRemoval(publicState, playingHand)
+    compareRules && playingHand
+      ? limitedAnalysis(() => effectOfRemoval(publicState, playingHand)) ?? []
       : []
-  ), [strategyMode, publicState, playingHand])
+  ), [compareRules, publicState, playingHand])
   function calculateCompositionTable(family: StartingHandFamily) {
     if (!activeTableUpcard) return
-    setCompositionTableResult({
-      key: compositionTableKey,
-      table: analyzeCompositionTable(
-        compositionBeforeCurrentDeal(publicState),
-        publicState,
-        family,
-        activeTableUpcard ?? undefined,
-      ),
-    })
+    const result = limitedAnalysis(() => analyzeCompositionTable(
+      compositionBeforeCurrentDeal(publicState), publicState, family, activeTableUpcard,
+    ), 180_000)
+    if (result) setCompositionTableResult({ key: compositionTableKey, table: result })
   }
   const bankrollRisk = useMemo(() => analyzeBankrollRisk({
     observedRoundOutcomes,
@@ -538,13 +605,13 @@ function App() {
       })
       if (answer.scored) {
         setTrainingProgress(answer.progress)
-        setTrainingStorageNotice(writeTrainingProgress(localStorage, answer.progress))
+        setTrainingStorageNotice(writeTrainingProgress(preferences, answer.progress))
       }
     }
     if (action === 'insure' || action === 'declineInsurance') {
       const round = pendingRound.current
-      if (!round) throw new Error('An insurance decision was made without an active round.')
-      pendingRound.current = {
+      if (!round && !practice) throw new Error('An insurance decision was made without an active round.')
+      if (round) pendingRound.current = {
         ...round,
         insuranceWagerCents: action === 'insure' ? round.initialWagerCents / 2 : 0,
       }
@@ -558,7 +625,7 @@ function App() {
     const emptyProgress = createTrainingProgress()
     setTrainingProgress(emptyProgress)
     setExamFeedback(null)
-    setTrainingStorageNotice(writeTrainingProgress(localStorage, emptyProgress))
+    setTrainingStorageNotice(writeTrainingProgress(preferences, emptyProgress))
   }
 
   async function runStrategyComparison() {
@@ -569,6 +636,7 @@ function App() {
     try {
       const result = await compareStrategies({
         seed: comparisonSeed,
+        shoe,
         shoes: comparisonShoes,
         openingWagerCents: currentBetCents,
       }, setComparisonProgress)
@@ -603,30 +671,57 @@ function App() {
 
   function setMode(mode: StrategyMode) {
     setStrategyMode(mode)
-    localStorage.setItem('blackjack-strategy-mode', mode)
+    preferences.setItem('blackjack-strategy-mode', mode)
     if (mode === 'card-counting' || mode === 'mathematical-analysis') {
-      if (localStorage.getItem('blackjack-show-count') === null) setShowCount(true)
+      if (preferences.getItem('blackjack-show-count') === null) setShowCount(true)
     }
   }
 
   function setCoach(enabled: boolean) {
     setCoachEnabled(enabled)
-    localStorage.setItem('blackjack-coach-enabled', String(enabled))
+    preferences.setItem('blackjack-coach-enabled', String(enabled))
   }
 
   function setCountingSystem(system: CountingSystemId) {
     setCountingSystemState(system)
-    localStorage.setItem('blackjack-counting-system', system)
+    preferences.setItem('blackjack-counting-system', system)
   }
 
+  function changeShoe(next: ShoeRules) {
+    if (practice) {
+      const deal = countExamples(next).find((example) => example.title === practice.deal.title) ?? practice.deal
+      const problem = validateDeal(deal, next)
+      if (problem) return problem + ' Select a practice preset first or edit your custom hand.'
+      practice.load(deal, next)
+    } else {
+      if (!bettingOpen || comparisonRunning) return 'Finish the hand or comparison first.'
+      const total = next.deckCount * 52
+      setMachine({ game: createGame(table.balanceCents, next), history: [], shoe: next })
+      setObservationState((state) => resetShoeObservation(state, total, total))
+      setCompositionTableResult(null)
+      setComparisonResult(null)
+      setObservedRoundOutcomes([])
+      setInsuranceTaken(false)
+      setExamFeedback(null)
+      setNotice('')
+      preferences.setItem(shoeKey, JSON.stringify(next))
+    }
+    return null
+  }
+
+  const countVisible = showCount && coachEnabled && strategyMode !== 'exam' && strategyMode !== 'classic'
+  const shoePanel = <ShoePanel shoe={shoe} stats={shoePenetration} count={countState} hidden={!countVisible}
+    onToggle={coachEnabled && strategyMode !== 'classic' && strategyMode !== 'exam' ? () => setShowCount(!showCount) : undefined}
+    locked={!practice && (!bettingOpen || comparisonRunning)} practice={!!practice} onApply={changeShoe} />
+
   return (
-    <div className="app-shell" data-revision={revision}>
+    <div className={practice ? 'app-shell practice-table' : 'app-shell'} data-revision={revision}>
       <header className="topbar">
         <div className="brand-lockup">
           <div className="brand-mark">21</div>
           <div>
             <p className="brand-name">BLACKJACK</p>
-            <p className="brand-subtitle">THE SINGLE-DECK TABLE</p>
+            <p className="brand-subtitle">{shoe.deckCount}-DECK TABLE</p>
           </div>
         </div>
         <div className="topbar-rule">S17 <span /> 3:2 BLACKJACK <span /> NO JOKERS</div>
@@ -640,21 +735,19 @@ function App() {
       </header>
 
       <main className="game-layout">
-        <aside className="table-rail" aria-label="Table information">
-          <div className="rail-block shoe-block">
-            <span className="eyebrow">THE SHOE</span>
-            <strong className="shoe-count">{table.cardsRemaining}<small> / 52</small></strong>
-            <span className="rail-caption">CARDS REMAINING</span>
-            <div className="shoe-meter" aria-label={`${table.cardsRemaining} cards remaining`}>
-              <span style={{ width: `${(table.cardsRemaining / 52) * 100}%` }} />
-            </div>
+        {practice ? (
+          <div className="shoe-sidebar">
+            {shoePanel}
+            <PracticeMenu {...practice} shoe={shoe} />
           </div>
+        ) : (
+        <aside className="table-rail" aria-label="Table information">
+          {shoePanel}
 
           <div className="rail-divider" />
 
           <div className="rail-block rules-block">
             <span className="eyebrow">TABLE RULES</span>
-            <div className="rule-row"><span>Decks</span><strong>1</strong></div>
             <div className="rule-row"><span>Dealer</span><strong>Stands on 17</strong></div>
             <div className="rule-row"><span>Blackjack</span><strong>3:2</strong></div>
             <div className="rule-row"><span>Insurance</span><strong>2:1</strong></div>
@@ -665,17 +758,25 @@ function App() {
             <span>Practice table. No real-money wagering.</span>
           </div>
         </aside>
+        )}
 
         <section className="game-column" aria-label="Blackjack table">
           <div className="round-heading">
             <div>
-              <span className="eyebrow">TABLE 01</span>
-              <h1>Blackjack</h1>
+              <span className="eyebrow">{practice ? 'PRACTICE TABLE' : 'TABLE 01'}</span>
+              <h1>{practice ? practice.deal.title : 'Blackjack'}</h1>
             </div>
-            <div className="round-stamp">
+            {practice ? (
+              <button type="button" className="practice-link" onClick={() => practice.load(practice.deal)}>
+                <RotateCcw size={14} aria-hidden="true" /> Replay
+              </button>
+            ) : (
+              <a className="practice-link" href={`?practice&decks=${shoe.deckCount}&cut=${shoe.penetration}`} target="_blank" rel="noopener">Practice hands ↗</a>
+            )}
+            {!practice && <div className="round-stamp">
               <span>ROUND</span>
               <strong>{String(Math.max(roundNumber, 1)).padStart(2, '0')}</strong>
-            </div>
+            </div>}
           </div>
 
           <div className="felt-board">
@@ -729,7 +830,14 @@ function App() {
           </div>
 
           <div className="control-deck">
-            {bettingOpen ? (
+            {practice && bettingOpen ? (
+              <>
+                <strong>Hand complete</strong>
+                <button className="primary-action" type="button" onClick={() => practice.load(practice.deal)}>
+                  <RotateCcw size={16} aria-hidden="true" /> Replay hand
+                </button>
+              </>
+            ) : bettingOpen ? (
               <>
                 <div className="wager-control">
                   <span className="eyebrow">YOUR WAGER</span>
@@ -833,7 +941,7 @@ function App() {
               <option value="composition">Composition</option>
               <option value="card-counting">Card Counting</option>
               <option value="mathematical-analysis">Mathematical Analysis</option>
-              <option value="exam">Exam</option>
+              {!practice && <option value="exam">Exam</option>}
             </select>
           </label>
 
@@ -884,7 +992,7 @@ function App() {
                 </div>
               )}
 
-              {bettingOpen && (strategyMode === 'card-counting' || strategyMode === 'mathematical-analysis') && (
+              {!practice && bettingOpen && (strategyMode === 'card-counting' || strategyMode === 'mathematical-analysis') && (
                 <div className="betting-panel">
                   <span className="eyebrow">BETTING ANALYSIS · SIMULATED ONLY</span>
                   <label className="mode-select">
@@ -932,7 +1040,7 @@ function App() {
                 </div>
               )}
 
-              {(strategyMode === 'card-counting' || strategyMode === 'mathematical-analysis') && (
+              {!practice && (strategyMode === 'card-counting' || strategyMode === 'mathematical-analysis') && (
                 <section className="risk-panel" aria-label="Bankroll and session risk">
                   <span className="eyebrow">BANKROLL &amp; SESSION RISK</span>
                   <p className="coach-detailed">
@@ -1013,11 +1121,11 @@ function App() {
                 </section>
               )}
 
-              {strategyMode === 'mathematical-analysis' && (
+              {!practice && strategyMode === 'mathematical-analysis' && (
                 <section className="risk-panel strategy-comparison" aria-label="Strategy comparison simulation">
                   <span className="eyebrow">STRATEGY COMPARISON · SEEDED SIMULATION</span>
                   <p className="coach-detailed">
-                    Both policies receive identical seeded one-deck shoes, rules, and opening wagers. Results use complete shuffled shoes as the sampling units and include split/double outcomes. The second policy is a deliberately simple reference, not a recommended strategy.
+                    Both policies receive identical seeded {shoe.deckCount}-deck shoes, rules, and opening wagers. Results use complete shuffled shoes as the sampling units and include split/double outcomes. The second policy is a deliberately simple reference, not a recommended strategy.
                   </p>
                   <div className="risk-controls">
                     <label className="mode-select">
@@ -1079,13 +1187,26 @@ function App() {
                 </section>
               )}
 
+              {countPractice && showCount && (
+                <div className="live-count">
+                  <details>
+                    <summary>{history.length} simulated discards</summary>
+                    <p>{history.map((card) => (card.rank === 'T' ? '10' : card.rank) + suitSymbols[card.suit!]).join(' ')}</p>
+                    <small>Current hand cards are counted separately when revealed.</small>
+                  </details>
+                </div>
+              )}
+
+              {playingHand && table.cardsRemaining === 0 && <p className="coach-concise">No cards remain. A requested draw ends this round as a push.</p>}
               {table.stage === 'insurance' && insuranceAnalysis && (
                 <>
                   <div className="coach-recommendation">
                     <span>{exactInsuranceVisible ? 'Exact composition insurance' : 'Basic-strategy insurance'}</span>
                     <strong>{insuranceRecommendedAction === 'insure' ? 'INSURE' : 'DECLINE'}</strong>
                   </div>
-                  {!exactInsuranceVisible ? (
+                  {insuranceUnaffordable ? (
+                    <p className="coach-concise">The remaining balance cannot cover insurance. Decline to continue.</p>
+                  ) : !exactInsuranceVisible ? (
                     <p className="coach-concise">Basic strategy declines insurance. Reveal the count to see exact-composition insurance and ten-side-count analysis.</p>
                   ) : (
                     <>
@@ -1100,7 +1221,7 @@ function App() {
                       </p>
                     </>
                   )}
-                  {exactInsuranceVisible && insuranceAnalysis.evenMoney && (
+                  {exactInsuranceVisible && !insuranceUnaffordable && insuranceAnalysis.evenMoney && (
                     <p className="coach-detailed">
                       Even-money comparison: {insuranceAnalysis.evenMoney.preferred.replace('-', ' ')}. Locking even money has expected value {formatMoney(Math.round(insuranceAnalysis.evenMoney.insuranceExpectedValuePerMainWager * activeBetCents))} and zero variance per main wager; declining has expected value {formatMoney(Math.round(insuranceAnalysis.evenMoney.declineExpectedValuePerMainWager * activeBetCents))} and variance {insuranceAnalysis.evenMoney.declineVariancePerMainWagerSquared.toFixed(3)} wager². This table does not provide a separate even-money action.
                     </p>
@@ -1112,12 +1233,18 @@ function App() {
                 </>
               )}
 
+              {recommendation && wantsEV && !evAnalysis && (
+                <p className="coach-detailed" role="status">
+                  {canAnalyze ? 'Calculation limit reached.' : 'Too few cards for reliable analysis.'} Showing basic strategy.
+                </p>
+              )}
               {recommendation && (
                 <>
                   <div className="coach-recommendation">
                     <span>{recommendation.handType}</span>
                     <strong>{recommendation.action.replace('-', ' ').toUpperCase()}</strong>
                   </div>
+                  {usePracticeEV && evAnalysis && <span className="baseline-move">Basic strategy · {basicMove?.toUpperCase()}</span>}
                   <p className="coach-concise">{recommendation.concise}</p>
                   {strategyMode === 'composition' && composition && (
                     <div className="composition-note">
@@ -1140,10 +1267,12 @@ function App() {
 
               {(strategyMode === 'card-counting' || strategyMode === 'composition' || strategyMode === 'mathematical-analysis') && (
                 <div className="count-panel">
+                  {(!usePracticeEV || !showCount) && <>
                   <div className="count-row"><span>Running count</span><strong>{showCount ? countState.runningCount : '—'}</strong></div>
                   <div className="count-row"><span>True count</span><strong>{showCount ? (countState.trueCount === null ? 'N/A' : countState.trueCount) : '—'}</strong></div>
+                  </>}
                   {countState.trueCount === null && showCount && (
-                    <p className="coach-detailed">True count is not conventional for this system. It uses key/pivot or side-count methodology instead of a Hi-Lo-style true count.</p>
+                    <p className="coach-detailed">{table.cardsRemaining === 0 ? 'True count is undefined for an empty shoe.' : 'This system uses a key count, pivot or side count.'}</p>
                   )}
                   <div className="count-row"><span>Cards observed</span><strong>{countState.observedCards}</strong></div>
                   <div className="count-row"><span>Penetration</span><strong>{(countState.deckPenetration * 100).toFixed(1)}%</strong></div>
@@ -1184,10 +1313,13 @@ function App() {
                   ))}
                   {evAnalysis.unavailableActions.length > 0 && (
                     <p className="coach-detailed">
-                      Not calculated: {evAnalysis.unavailableActions.join(', ')}. These actions are excluded from the recommendation rather than assigned estimated values.
+                      The solver could not compare every move. Missing actions include {evAnalysis.unavailableActions.join(', ')}.
                     </p>
                   )}
                   <p className="coach-detailed">{evAnalysis.uncertainty}</p>
+                  {(!dealerRuleComparison.length || !removalEffects.length) && (
+                    <small>Some sensitivity calculations exceeded the calculation limit.</small>
+                  )}
                   {dealerRuleComparison.length > 0 && (
                     <div className="removal-panel">
                       <span>Dealer-rule sensitivity · same visible composition</span>
@@ -1209,7 +1341,7 @@ function App() {
                       {removalEffects.map((effect) => (
                         <div className="ev-row" key={effect.rank}>
                           <span>{effect.rank}</span>
-                          <strong>{effect.evChange >= 0 ? '+' : ''}{(effect.evChange * 100).toFixed(3)}%</strong>
+                          <strong>{Number.isFinite(effect.evChange) ? (effect.evChange >= 0 ? '+' : '') + (effect.evChange * 100).toFixed(3) + '%' : 'N/A'}</strong>
                         </div>
                       ))}
                     </div>
@@ -1316,7 +1448,7 @@ function App() {
           </div>
           <div className="session-stat">
             <span>Hands</span>
-            <strong>{roundNumber}</strong>
+            <strong>{practice ? table.hands.length : roundNumber}</strong>
           </div>
           <div className="session-stat">
             <span>Cards left</span>

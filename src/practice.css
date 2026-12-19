@@ -1,0 +1,344 @@
+.practice-link, .preset-list button, .editor-heading button {
+  color: var(--felt-deep);
+  background: var(--paper-bright);
+  cursor: pointer;
+  border: 1px solid #bfcabe;
+  border-radius: 5px;
+  justify-content: center;
+  align-items: center;
+  gap: 7px;
+  padding: 9px 13px;
+  font: 600 13px DM Sans, sans-serif;
+  text-decoration: none;
+  display: inline-flex;
+}
+
+.practice-link {
+  flex-shrink: 0;
+  margin-left: auto;
+}
+
+.practice-link + .round-stamp {
+  margin-left: 18px;
+}
+
+.practice-link:hover, .preset-list button:hover {
+  background: #e0ebdf;
+}
+
+.practice-table .game-layout {
+  grid-template-columns: minmax(188px, 1fr) minmax(0, 3.4fr) minmax(200px, 1.1fr);
+  gap: clamp(16px, 2.3vw, 34px);
+}
+
+.practice-table .topbar {
+  min-height: 64px;
+}
+
+.practice-menu, .practice-table .session-rail {
+  min-width: 0;
+  padding-top: 13px;
+}
+
+.preset-list, .practice-info {
+  gap: 8px;
+  margin-top: 16px;
+  display: grid;
+}
+
+.preset-list button {
+  text-align: left;
+  justify-content: space-between;
+  min-height: 44px;
+}
+
+.preset-list button[aria-pressed="true"] {
+  background: var(--felt);
+  color: #fff;
+  border-color: var(--felt);
+}
+
+.preset-list .custom-deal {
+  border-color: var(--felt);
+  background: none;
+  justify-content: center;
+}
+
+.practice-info {
+  border-top: 1px solid var(--line);
+  padding-top: 16px;
+  font-size: 13px;
+}
+
+.practice-info span {
+  justify-content: space-between;
+  gap: 6px;
+  display: flex;
+}
+
+.practice-info p {
+  border-left: 3px solid var(--gold);
+  margin: 10px 0;
+  padding: 8px 0 8px 11px;
+  line-height: 1.5;
+}
+
+.practice-info small {
+  color: #56675b;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.practice-table .coach-recommendation strong {
+  font-size: 26px;
+}
+
+.practice-table :is(.coach-concise, .coach-detailed, .mode-select select) {
+  color: #344b3f;
+  font-size: 13px;
+}
+
+.practice-table :is(.coach-details, .session-stat, .session-stat strong, .coach-toggle, .eyebrow, .coach-recommendation span, .mode-select) {
+  color: #4a6150;
+  font-size: 11px;
+}
+
+.practice-table .coach-content {
+  gap: 12px;
+}
+
+.practice-table .play-actions {
+  flex-wrap: wrap;
+}
+
+.practice-table .secondary-action {
+  padding-inline: 12px;
+  font-size: 11px;
+}
+
+.practice-table .coach-recommended {
+  background: var(--felt);
+  color: #fff;
+}
+
+.practice-editor {
+  background: var(--paper-bright);
+  color: var(--ink);
+  border: none;
+  border-radius: 10px;
+  width: min(440px, 94vw);
+  padding: 24px;
+}
+
+.practice-editor::backdrop {
+  background: #0a1d17a8;
+}
+
+.editor-heading {
+  justify-content: space-between;
+  align-items: center;
+  display: flex;
+}
+
+.editor-heading h2 {
+  margin: 0;
+  font: 600 24px Space Grotesk, sans-serif;
+}
+
+.editor-heading button {
+  border: none;
+  padding: 6px;
+}
+
+.practice-editor p {
+  color: #495b50;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.practice-editor [role="alert"] {
+  color: #a2372c;
+  font-weight: 700;
+}
+
+.editor-fields {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  display: grid;
+}
+
+.editor-fields label {
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 600;
+  display: grid;
+}
+
+.editor-fields :is(select, input) {
+  width: 100%;
+  min-width: 0;
+  color: var(--ink);
+  background: #fff;
+  border: 1px solid #bcc8bb;
+  border-radius: 4px;
+  padding: 8px;
+  font: 500 16px DM Sans, sans-serif;
+}
+
+.practice-editor .primary-action {
+  border-radius: 5px;
+  width: 100%;
+  font-size: 14px;
+}
+
+@media (width <= 1100px) {
+  .practice-table .game-layout {
+    grid-template-columns: minmax(0, 1fr) 210px;
+  }
+
+  .practice-menu {
+    grid-column: 1 / -1;
+    padding-top: 0;
+  }
+
+  .preset-list {
+    grid-template-columns: repeat(4, 1fr);
+    margin-top: 8px;
+  }
+
+  .practice-info {
+    margin-top: 8px;
+    padding-top: 4px;
+    display: block;
+  }
+
+  .practice-info span {
+    margin-right: 16px;
+    display: inline;
+  }
+
+  .practice-info p {
+    margin: 3px 0;
+    padding-block: 1px;
+  }
+
+  .practice-info small {
+    display: none;
+  }
+
+  .practice-table .session-rail {
+    grid-column: auto;
+  }
+}
+
+@media (width <= 760px) {
+  .practice-table .game-layout {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 15px;
+    padding-top: 12px;
+  }
+
+  .practice-table .round-heading h1 {
+    font-size: 22px;
+  }
+
+  .preset-list {
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+  }
+
+  .preset-list button {
+    min-height: 36px;
+    padding: 7px;
+    font-size: 12px;
+  }
+
+  .practice-info {
+    font-size: 12px;
+  }
+
+  .practice-table .session-rail {
+    order: 1;
+  }
+
+  .practice-table .felt-board {
+    min-height: 390px;
+  }
+
+  .practice-link {
+    padding: 8px;
+    font-size: 12px;
+  }
+
+  .practice-table .secondary-action {
+    padding-inline: 6px;
+    font-size: 10px;
+  }
+
+  .practice-table .control-deck {
+    min-height: 64px;
+    padding-top: 10px;
+  }
+
+  .practice-table .decision-copy {
+    min-width: 56px;
+  }
+}
+
+@media (width <= 420px) {
+  .practice-link + .round-stamp {
+    display: none;
+  }
+
+  .practice-editor {
+    padding: 15px;
+  }
+}
+
+.practice-info p strong {
+  margin-bottom: 3px;
+  display: block;
+}
+
+.practice-table .player-hands.has-splits {
+  width: 100%;
+}
+
+.practice-table .round-result {
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .practice-table .playing-card {
+    animation-delay: 0s;
+  }
+}
+
+.count-setup {
+  margin-top: 15px;
+  padding: 12px;
+  background: #e5eee5;
+  border-radius: 5px;
+}
+.count-toggle {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-weight: 700;
+  font-size: 14px;
+  cursor: pointer;
+}
+.count-toggle input { accent-color: var(--felt); width: 16px; height: 16px; margin: 0; }
+.count-inputs { display: grid; grid-template-columns: 0.8fr 1.2fr 1fr; gap: 8px; margin-top: 12px; }
+.count-inputs label { display: grid; align-content: end; font-size: 12px; font-weight: 600; gap: 4px; }
+.count-inputs select { border: 1px solid #bcc8bb; background: white; padding: 7px 4px; font: 600 15px 'DM Sans', sans-serif; border-radius: 4px; }
+.count-setup p { margin-bottom: 0; font-size: 12px; }
+.live-count { background: var(--felt-deep); color: white; border-radius: 6px; padding: 12px; font-size: 12px; }
+.live-count summary { cursor: pointer; font-size: 11px; }
+.live-count p { line-height: 1.65; max-height: 145px; overflow: auto; }
+.baseline-move { font-size: 12px; font-weight: 600; color: #4b6055; }
+.preset-list button span { font-variant-numeric: tabular-nums; font-size: 12px; }
+.practice-table .count-row, .practice-table .count-row strong { font-size: 11px; }
+@media (width <= 1100px) and (width > 760px) {
+  .preset-list { grid-template-columns: repeat(3,1fr); }
+}

@@ -61,12 +61,12 @@ function rankValue(rank: CardRank): number {
   return Number(rank)
 }
 
-export function createFullComposition(): number[] {
-  return RANKS.map((rank) => rank === 'A' ? 4 : rank === 'T' ? 16 : 4)
+export function createFullComposition(deckCount = 1): number[] {
+  return RANKS.map((rank) => (rank === 'T' ? 16 : 4) * deckCount)
 }
 
 export function composeRemainingDeck(publicState: PublicGameState): number[] {
-  const composition = createFullComposition()
+  const composition = createFullComposition(publicState.rules.deckCount)
   const observed = new Map<string, true>()
 
   const visibleCards = [
@@ -193,6 +193,26 @@ interface DealerDistribution {
 
 const dealerMemo = new Map<string, DealerDistribution>()
 
+// On large shoes a low total can expand into millions of recursive states.
+// Bound each synchronous UI calculation, including all of its sub-analyses.
+// A partial search must never be displayed as an exact result.
+class AnalysisLimit extends Error {}
+let remainingWork = Infinity
+
+export function limitedAnalysis<T>(calculate: () => T, limit = 60_000): T | null {
+  const previous = remainingWork
+  remainingWork = Math.min(previous, limit)
+  if (dealerMemo.size > 100_000) dealerMemo.clear()
+  try {
+    return calculate()
+  } catch (error) {
+    if (error instanceof AnalysisLimit) return null
+    throw error
+  } finally {
+    remainingWork = previous
+  }
+}
+
 export interface DealerOutcomeAnalysis extends DealerDistribution {
   totalProbability: number
 }
@@ -309,6 +329,7 @@ function dealerDraw(
   aces: number,
   hitSoft17: boolean,
 ): DealerDistribution {
+  if (--remainingWork < 0) throw new AnalysisLimit()
   const key = `${composition.join(',')}|${low}|${aces}|${hitSoft17}`
   const cached = dealerMemo.get(key)
   if (cached) return cached
@@ -450,6 +471,7 @@ export function analyzeCompositionTable(
     stage: 'playing',
   }
   const hitMemo = new Map<string, ActionEV>()
+  let exhausted = false
 
   return {
     family,
@@ -502,11 +524,18 @@ export function analyzeCompositionTable(
       }
 
       const hand = startingHandView(cards, family, publicState.rules.lateSurrender)
+      let analysis: EVAnalysis | null = null
+      if (!exhausted) {
+        try {
+          analysis = analyzeComposition(composition, tableState, hand, hitMemo)
+        } catch (error) {
+          if (!(error instanceof AnalysisLimit)) throw error
+          exhausted = true
+        }
+      }
       return {
-        label,
-        startingCards: cards,
-        analysis: analyzeComposition(composition, tableState, hand, hitMemo),
-        unavailableReason: null,
+        label, startingCards: cards, analysis,
+        unavailableReason: analysis ? null : 'Calculation limit reached.',
       }
     }),
   }
@@ -581,6 +610,12 @@ export function analyzeComposition(
   hand: HandView,
   sharedHitMemo?: Map<string, ActionEV>,
 ): EVAnalysis {
+  // Standalone engine callers also need a bound on multi-deck recursion.
+  if (publicState.rules.deckCount > 1 && remainingWork === Infinity) {
+    const result = limitedAnalysis(() => analyzeComposition(composition, publicState, hand, sharedHitMemo))
+    if (!result) throw new AnalysisLimit('Multi-deck calculation limit reached.')
+    return result
+  }
   if (
     composition.length !== RANKS.length ||
     composition.some((count) => !Number.isSafeInteger(count) || count < 0) ||
@@ -1176,6 +1211,10 @@ export function effectOfRemoval(publicState: PublicGameState, hand: HandView): A
 
     const altered = [...remaining]
     altered[rankIndex] -= 1
+    const up = normalizeRank(publicState.dealerUpcard?.rank ?? 'T')
+    // A hypothetical removal can contradict a completed dealer peek.
+    if (publicState.stage === 'playing' && ((up === 'A' && altered.slice(0, 9).every((n) => n === 0)) ||
+        (up === 'T' && altered.slice(1).every((n) => n === 0)))) return { rank, evChange: NaN }
     const alteredAnalysis = analyzeComposition(altered, publicState, hand)
     const alteredEv = alteredAnalysis.actions.find((action) => action.action === baseline.recommended)?.ev ?? 0
     return { rank, evChange: alteredEv - baselineEv }

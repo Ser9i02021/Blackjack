@@ -47,7 +47,6 @@
 .topbar-rule,
 .bankroll-display span,
 .eyebrow,
-.rail-caption,
 .zone-heading,
 .hand-name,
 .round-stamp span,
@@ -138,40 +137,6 @@
   color: var(--muted);
   font-size: 9px;
   font-weight: 700;
-}
-
-.shoe-count {
-  margin-top: 13px;
-  color: var(--ink);
-  font: 600 34px/1 'Space Grotesk', sans-serif;
-  font-variant-numeric: tabular-nums;
-}
-
-.shoe-count small {
-  color: #9c9f96;
-  font: 500 14px/1 'DM Sans', sans-serif;
-}
-
-.rail-caption {
-  margin-top: 8px;
-  color: #81867d;
-  font-size: 9px;
-  font-weight: 700;
-}
-
-.shoe-meter {
-  width: 100%;
-  height: 5px;
-  margin-top: 14px;
-  overflow: hidden;
-  background: #d4d7cb;
-}
-
-.shoe-meter span {
-  display: block;
-  height: 100%;
-  background: var(--felt);
-  transition: width 350ms ease;
 }
 
 .rail-divider {
@@ -1447,16 +1412,6 @@
 
   .session-rail {
     order: 3;
-  }
-
-  .shoe-block {
-    grid-row: span 2;
-    align-content: start;
-  }
-
-  .shoe-count {
-    margin-top: 7px;
-    font-size: 28px;
   }
 
   .rail-divider {
