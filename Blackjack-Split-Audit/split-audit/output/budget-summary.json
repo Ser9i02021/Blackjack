@@ -1,0 +1,100 @@
+{
+  "1": {
+    "checked": 60000,
+    "different": 210,
+    "worst": 0.016302413550252554,
+    "aboveHalfPercent": 150,
+    "wrongSplitChoice": 0
+  },
+  "2": {
+    "checked": 60000,
+    "different": 2325,
+    "worst": 0.11125111302097931,
+    "aboveHalfPercent": 2295,
+    "wrongSplitChoice": 2325
+  },
+  "3": {
+    "checked": 60000,
+    "different": 484,
+    "worst": 0.022741721696916392,
+    "aboveHalfPercent": 342,
+    "wrongSplitChoice": 484
+  },
+  "4": {
+    "checked": 60000,
+    "different": 32,
+    "worst": 0.0060456287238543766,
+    "aboveHalfPercent": 4,
+    "wrongSplitChoice": 32
+  },
+  "5": {
+    "checked": 60000,
+    "different": 20,
+    "worst": 0.0015785457727270913,
+    "aboveHalfPercent": 0,
+    "wrongSplitChoice": 20
+  },
+  "6": {
+    "checked": 60000,
+    "different": 20,
+    "worst": 0.0012844360062660293,
+    "aboveHalfPercent": 0,
+    "wrongSplitChoice": 20
+  },
+  "7": {
+    "checked": 60000,
+    "different": 20,
+    "worst": 0.0012844360062660293,
+    "aboveHalfPercent": 0,
+    "wrongSplitChoice": 20
+  },
+  "8": {
+    "checked": 60000,
+    "different": 20,
+    "worst": 0.0012844360062660293,
+    "aboveHalfPercent": 0,
+    "wrongSplitChoice": 20
+  },
+  "opening": {
+    "checked": 480000,
+    "different": 3131,
+    "worst": 0.11125111302097931,
+    "aboveHalfPercent": 2791,
+    "wrongSplitChoice": 2921
+  },
+  "defaultOpening": {
+    "checked": 800,
+    "different": 9,
+    "worst": 0.09229202036360902,
+    "aboveHalfPercent": 9,
+    "wrongSplitChoice": 9
+  },
+  "redraw": {
+    "checked": 0,
+    "different": 0,
+    "worst": 0,
+    "aboveHalfPercent": 0,
+    "wrongSplitChoice": 0
+  },
+  "capReached": {
+    "checked": 0,
+    "different": 0,
+    "worst": 0,
+    "aboveHalfPercent": 0,
+    "wrongSplitChoice": 0
+  },
+  "canResplit": {
+    "checked": 0,
+    "different": 0,
+    "worst": 0,
+    "aboveHalfPercent": 0,
+    "wrongSplitChoice": 0
+  },
+  "defaultRedraw": {
+    "checked": 0,
+    "different": 0,
+    "worst": 0,
+    "aboveHalfPercent": 0,
+    "wrongSplitChoice": 0
+  }
+}

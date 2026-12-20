@@ -100,6 +100,43 @@ function totalSymbol(hand: HandView, dealer: number, decks: number, h17: boolean
   return chart[row]?.[dealer] ?? 'H'
 }
 
+// Fresh-shoe exceptions for an opening pair. Derived from complete finite-shoe
+// enumeration with the chart below used on subsequent hands. One unit is
+// the original wager. These adjustments do not change post-split play.
+function openingPairException(
+  pair: number, up: number, rules: PublicGameState['rules'], spare: number,
+): 'hit' | 'stand' | null {
+  const { deckCount: decks, hitSoft17: h17, maxSplitHands: cap } = rules
+  const tenOnly = rules.doubleRule === '10-11'
+  const restricted = tenOnly || rules.doubleRule === '9-11'
+  if (spare === 0) {
+    if (pair === 6 && up === 3 && (decks === 1 || (decks === 2 && h17))) return 'stand'
+    if (pair === 8 && up === 11 && decks === 1 && !h17) return 'hit'
+    return null
+  }
+  if (!rules.doubleAfterSplit || spare === 1) return null
+  if (pair === 4 && !h17 && tenOnly &&
+      ((decks === 1 && up === 4) || (decks === 8 && up === 5))) return 'hit'
+  if (spare === 2) {
+    // One more wager remains after splitting. Doubling one hand can
+    // prevent a re-split or a double on the other hand.
+    if (pair === 3 && up === 2 && decks >= 4 && cap > 2) return 'hit'
+    if (pair === 6 && up === 7 && decks === 2 && cap > 2) return 'hit'
+    if (pair === 7 && up === 8 && decks === 2) return 'hit'
+    if (pair === 9 && up === 11 && decks === 1 && h17 && cap === 2) return 'stand'
+    if (pair === 4) {
+      if (up === 4 && decks === 1 && (tenOnly || (!h17 && cap > 2))) return 'hit'
+      if (up === 5 && decks >= 4 && (cap > 2 || tenOnly) &&
+          (decks >= 6 || (cap > 2 && (!h17 || tenOnly)))) return 'hit'
+      if (up === 6 && !h17 && ((decks >= 6 && restricted && (tenOnly || cap > 2)) ||
+          (tenOnly && (decks === 4 || (decks === 2 && cap > 2))))) return 'hit'
+    }
+  }
+  if (spare === 3 && pair === 4 && up === 5 && tenOnly &&
+      ((decks === 6 && !h17 && cap > 2) || (decks === 8 && cap === 4))) return 'hit'
+  return null
+}
+
 export function recommendBasicStrategy(publicState: PublicGameState, hand: HandView): StrategyRecommendation {
   const classified = classifyHand(hand)
   const dealer = dealerIndex(publicState.dealerUpcard?.rank ?? null)
@@ -116,6 +153,9 @@ export function recommendBasicStrategy(publicState: PublicGameState, hand: HandV
   let constraint = ''
   const pairValue = classified.classification === 'pair' ? rankValue(hand.cards[0].rank ?? '') : 0
 
+  const spare = Math.floor(publicState.bankrollCents / hand.betCents)
+  // If splitting consumes the last available wager, no hand can double.
+  const canFundDAS = das && (hand.fromSplit || spare !== 1)
   if (pairValue) {
     let pairSymbol = pairChart[pairValue - 2]?.[dealer] ?? 'H'
     if (decks > 1) {
@@ -126,10 +166,10 @@ export function recommendBasicStrategy(publicState: PublicGameState, hand: HandV
       if (decks > 2 && ((pairValue === 6 && dealer === 5) || (pairValue === 7 && dealer === 6))) pairSymbol = 'H'
     } else {
       if (pairValue === 7 && dealer === 8) pairSymbol = 'S'
-      if (pairValue === 9 && dealer === 9 && h17 && das) pairSymbol = 'P'
+      if (pairValue === 9 && dealer === 9 && h17 && canFundDAS) pairSymbol = 'P'
     }
-    if (!das && pairSymbol === 'Ph') pairSymbol = 'H'
-    if (!das && pairSymbol === 'Pd') pairSymbol = 'Dh'
+    if (!canFundDAS && pairSymbol === 'Ph') pairSymbol = 'H'
+    if (!canFundDAS && pairSymbol === 'Pd') pairSymbol = 'Dh'
     if (pairSymbol.startsWith('P') && !legal.includes('split')) {
       constraint = hand.allowSplit && publicState.bankrollCents < hand.betCents
         ? 'Splitting requires another full wager, and your remaining balance is too low.'
@@ -157,7 +197,7 @@ export function recommendBasicStrategy(publicState: PublicGameState, hand: HandV
   if (legal.includes('surrender') && !hand.isSoft) {
     const aceH17 = dealer === 9 && h17
     const surrender = action === 'split'
-      ? pairValue === 8 && aceH17 && (decks > 2 || (decks === 2 && !das))
+      ? pairValue === 8 && aceH17 && (decks > 2 || (decks === 2 && !canFundDAS))
       : (hand.total === 16 && (dealer >= 8 || (dealer === 7 && decks > 2))) ||
         (hand.total === 15 && ((dealer === 8 && decks > 1) || aceH17)) ||
         (hand.total === 17 && aceH17) ||
@@ -166,6 +206,12 @@ export function recommendBasicStrategy(publicState: PublicGameState, hand: HandV
       action = 'surrender'
       constraint = ''
     }
+  }
+  const exception = !hand.fromSplit && pairValue
+    ? openingPairException(pairValue, dealerColumns[dealer], rules, spare) : null
+  if (exception && legal.includes(exception)) {
+    action = exception
+    constraint = ''
   }
   if (hand.fromAceSplit && action !== 'split') {
     action = 'stand'
@@ -204,6 +250,15 @@ export function recommendBasicStrategy(publicState: PublicGameState, hand: HandV
     detailed = h17
       ? 'The dealer must draw on soft 17. Against a two this raises the chance of a dealer bust enough for the chart to favor doubling soft 18. If doubling is unavailable, stand.'
       : 'The dealer stops on soft 17, which your 18 already beats. The chart favors keeping your 18 against a two. Switching to H17 changes the recommendation when doubling is available.'
+  }
+
+  if (pairValue && !hand.fromSplit && !constraint) {
+    if (exception) {
+      detailed = 'With this pair, the upcard, table rules and available wagers favor ' + action +
+        ' in fresh-shoe calculations. The exact remaining cards can change a close decision.'
+    } else if (das && spare === 1 && action !== 'split') {
+      detailed += ' Splitting would use your last available wager, leaving no funds to double or split again.'
+    }
   }
 
   if (constraint) {

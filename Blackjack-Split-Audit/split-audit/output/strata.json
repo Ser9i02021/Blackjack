@@ -1,0 +1,18 @@
+{
+  "all_on_open": 382062,
+  "all_off_capped": 352050,
+  "all_off_open": 442950,
+  "all_off_capped_diff": 3129,
+  "all_off_open_diff": 14422,
+  "all_off_open_split_diff": 10996,
+  "all_on_capped": 268014,
+  "all_on_capped_diff": 10235,
+  "all_on_open_diff": 2370,
+  "all_on_open_split_diff": 2370,
+  "default_off_open": 3120,
+  "default_on_open": 2730,
+  "default_off_open_diff": 33,
+  "default_off_open_split_diff": 33,
+  "default_on_open_diff": 2,
+  "default_on_open_split_diff": 2
+}

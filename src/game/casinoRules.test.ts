@@ -187,3 +187,55 @@ describe('rule-aware decisions', () => {
     expect(comparison.basicStrategy.roundsPlayed).toBeGreaterThan(0)
   })
 })
+
+describe('opening pair audit', () => {
+  function opening(pair: string, up: string, bankroll: number, deckCount: number, change: Partial<CasinoRules> = {}) {
+    const cards: PracticeDeal['cards'] = [pair + 's', up + 'h', pair + 'd', '9c', '', '']
+    const game = createPracticeGame({ ...presets[0], cards, bankroll },
+      { ...standardShoe, deckCount, casino: { ...standardRules, insurance: false, ...change } })
+    return advice(game)
+  }
+
+  it('automatically finishes a later split 21 at even money', () => {
+    const game = run(['Th','9c','Ks','Td','Qh','As'])
+    playAction(game, 'split')
+    playAction(game, 'stand')
+    const end = snapshotGame(game)
+    expect(end.stage).toBe('settled')
+    expect(availableActions(game)).toEqual([])
+    expect(end.hands[1]).toMatchObject({ total: 21, blackjack: false, winner: 'player' })
+    expect(end.balanceCents).toBe(12000)
+  })
+
+  it('distinguishes enough for a split from enough for a double afterwards', () => {
+    expect(opening('4', '6', 2000, 6)).toBe('hit')
+    expect(opening('4', '6', 2999, 6)).toBe('hit')
+    expect(opening('4', '6', 3000, 6)).toBe('split')
+    expect(opening('4', '6', 3000, 6, { doubleRule: '9-11' })).toBe('hit')
+    expect(opening('4', '6', 3000, 6, { doubleRule: '9-11', maxSplitHands: 2 })).toBe('split')
+    expect(opening('4', '6', 2000, 1)).toBe('double')
+    expect(opening('A', '3', 2000, 6)).toBe('split')
+    expect(opening('A', '3', 1999, 6)).toBe('hit')
+  })
+
+  it('respects hard-only doubling on borderline pairs of fours', () => {
+    for (const [deckCount, up] of [[1, '4'], [8, '5']] as const) {
+      expect(opening('4', up, 8000, deckCount, { doubleRule: '10-11' })).toBe('hit')
+      expect(opening('4', up, 8000, deckCount, { doubleRule: '10-11', hitSoft17: true })).toBe('split')
+      expect(opening('4', up, 8000, deckCount)).toBe('split')
+    }
+  })
+
+  it('allows surrender against an ace when no double can be funded after splitting', () => {
+    const rules = { hitSoft17: true, lateSurrender: true }
+    expect(opening('8', 'A', 2000, 2, rules)).toBe('surrender')
+    expect(opening('8', 'A', 3000, 2, rules)).toBe('split')
+    expect(opening('8', 'A', 8000, 2, { ...rules, doubleAfterSplit: false })).toBe('surrender')
+  })
+
+  it('checks pair fallbacks when the extra stake is unavailable', () => {
+    expect(opening('6', '3', 1999, 1)).toBe('stand')
+    expect(opening('8', 'A', 1999, 1, { lateSurrender: true })).toBe('hit')
+    expect(opening('6', '3', 2000, 1)).toBe('split')
+  })
+})

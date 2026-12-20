@@ -1,7 +1,7 @@
 import type { DoubleRule, Payout } from '../casinoRules'
 import type { HandView, TableSnapshot } from '../blackjack'
 
-export type StrategyMode = 'classic' | 'basic' | 'composition' | 'card-counting' | 'mathematical-analysis' | 'exam'
+export type StrategyMode = 'classic' | 'basic' | 'composition' | 'hi-lo-deviations' | 'card-counting' | 'mathematical-analysis' | 'exam'
 export type StrategyAction = 'hit' | 'stand' | 'double' | 'split' | 'surrender' | 'insure' | 'decline-insurance'
 export type HandClassification = 'hard' | 'soft' | 'pair'
 export type CountConversion = 'floor' | 'truncate' | 'round'

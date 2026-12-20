@@ -1,0 +1,11 @@
+{
+  "rounds": 96000,
+  "actions": 480292,
+  "splits": 155208,
+  "resplits": 65208,
+  "fourHands": 19608,
+  "errors": 0,
+  "after21": 0,
+  "after21Example": null,
+  "examples": []
+}

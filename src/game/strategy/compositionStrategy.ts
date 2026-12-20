@@ -16,7 +16,7 @@ export function compositionNote(hand: HandView): CompositionNote {
     return {
       classification: 'composition-dependent',
       title: 'Hard 16 composition matters',
-      explanation: 'Hands totaling 16 can contain different card ranks. Removing 10-valued cards versus small cards can change hit/stand value; this coach currently gives the current basic recommendation and not a composition-dependent EV result.',
+      explanation: 'With a hard 16, a six or higher busts your hand. Removing high and low cards changes the relative value of hitting and standing.',
       ranks,
     }
   }
@@ -25,7 +25,7 @@ export function compositionNote(hand: HandView): CompositionNote {
     return {
       classification: 'composition-dependent',
       title: 'Soft hand composition',
-      explanation: 'Soft totals count an ace as 11 where possible. The same numerical total can have different flexibility if additional aces are present; the conventional chart remains the correct supported strategy in this mode.',
+      explanation: 'An ace counts as 11 whenever possible. If a draw would bust a soft hand, that ace can count as 1 instead.',
       ranks,
     }
   }
@@ -33,7 +33,7 @@ export function compositionNote(hand: HandView): CompositionNote {
   return {
     classification: 'total-dependent',
     title: 'Conventional total classification',
-    explanation: 'This hand is evaluated primarily by its numerical total and dealer upcard. Full observable-deck composition optimization is not yet implemented.',
+    explanation: 'Basic Strategy uses your total and the dealer upcard. Composition mode also accounts for the ranks already seen.',
     ranks,
   }
 }

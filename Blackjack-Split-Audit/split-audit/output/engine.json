@@ -1,0 +1,23 @@
+{
+  "rounds": 96000,
+  "actions": 480292,
+  "splits": 155208,
+  "resplits": 65208,
+  "fourHands": 19608,
+  "errors": 0,
+  "after21": 6000,
+  "after21Example": {
+    "p": 10,
+    "u": 2,
+    "path": 2,
+    "actions": [
+      "hit",
+      "stand"
+    ],
+    "cards": [
+      10,
+      1
+    ]
+  },
+  "examples": []
+}

@@ -87,17 +87,19 @@ export function observePublicCards(
   }
 }
 
-export function convertTrueCount(runningCount: number, decksRemaining: number, convention: CountConversion = 'floor'): number {
-  const raw = decksRemaining > 0 ? runningCount / decksRemaining : 0
-  if (convention === 'truncate') return raw < 0 ? -Math.floor(Math.abs(raw)) : Math.floor(raw)
+export function convertTrueCount(runningCount: number, decksRemaining: number, convention: CountConversion = 'truncate'): number {
+  const cards = decksRemaining * 52
+  const raw = decksRemaining <= 0 ? 0 : Math.abs(cards - Math.round(cards)) < 1e-10 && Math.round(cards) > 0
+    ? (52 * runningCount) / Math.round(cards) : runningCount / decksRemaining
+  if (convention === 'truncate') return Math.trunc(raw) || 0
   if (convention === 'round') return Math.round(raw)
-  return runningCount >= 0 ? Math.floor(raw) : -Math.floor(Math.abs(raw))
+  return Math.floor(raw)
 }
 
 export function calculateCount(
   state: ShoeObservationState,
   system: CountingSystemId,
-  convention: CountConversion = 'floor',
+  convention: CountConversion = 'truncate',
 ): CountingResult {
   const definition = COUNTING_SYSTEMS[system]
   let runningCount = startingCount(system, state.cardsRemainingCapacity / 52)

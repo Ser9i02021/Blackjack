@@ -1,0 +1,43 @@
+.joint-panel {
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--paper-bright);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.4;
+  color: #465d50;
+}
+.joint-title, .joint-panel summary { font-weight: 700; color: var(--felt); }
+.joint-panel summary { cursor: pointer; }
+.joint-panel p { margin: 0; font-size: 10px; }
+.joint-limit { padding-left: 6px; border-left: 2px solid var(--gold); }
+.joint-values, .joint-values > div {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  column-gap: 6px;
+  text-align: right;
+  font-size: 10px;
+}
+.joint-values > div { grid-column: 1/-1; grid-template-columns: subgrid; padding: 4px 0; }
+.joint-values > span { font-size: 9px; color: #59685e; padding-bottom: 3px; }
+.joint-values span:first-child { text-align: left; text-transform: capitalize; }
+.joint-best { color: var(--felt-deep); background: #dfeddf; font-weight: 700; }
+.joint-ranks { display: grid; grid-template-columns: repeat(5,1fr); text-align: center; gap: 3px; margin: 7px 0; }
+.joint-ranks span { background: var(--paper); }
+.joint-ranks b { display: block; color: var(--ink); }
+.coach-content:has(.joint-panel) :is(.coach-concise,.coach-details,.coach-detailed) { font-size: 11px; }
+.coach-content:has(.joint-panel) .coach-detailed small { font-size: 10px; }
+.app-shell:has(.joint-panel) .play-actions .coach-recommended {
+  color: var(--felt-deep);
+  background: var(--gold-bright);
+  box-shadow: 0 2px 6px #17382420;
+}
+.hit-plan table { margin-top: 5px; width:100%; border-collapse:collapse; font-size:10px; text-align:right; }
+.hit-plan :is(td,th) { padding:3px 1px; border-bottom:1px solid var(--line); }
+.hit-plan :is(td,th):first-child { text-align:left; }
+.hit-plan td:last-child { font-weight:700; color:var(--felt-deep); }
+.hit-plan summary { margin-bottom:5px; }

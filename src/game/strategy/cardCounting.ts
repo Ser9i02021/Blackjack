@@ -1,3 +1,4 @@
+import { convertTrueCount } from './exposedCardLedger'
 import type { PublicCard, CountObservation, CountConversion, CountingSystemId } from './types'
 import { COUNTING_SYSTEMS, countingTag, startingCount } from './countingSystems'
 
@@ -33,18 +34,13 @@ export function createCountState(cardsRemaining = 52, system: CountingSystemId =
   }
 }
 
-export function convertTrueCount(runningCount: number, decksRemaining: number, convention: CountConversion = 'floor'): number {
-  const raw = decksRemaining > 0 ? runningCount / decksRemaining : 0
-  if (convention === 'truncate') return raw < 0 ? -Math.floor(Math.abs(raw)) : Math.floor(raw)
-  if (convention === 'round') return Math.round(raw)
-  return Math.floor(raw)
-}
+export { convertTrueCount }
 
 export function observeExposedCards(
   state: CountState,
   cards: PublicCard[],
   cardsRemaining: number,
-  convention: CountConversion = 'floor',
+  convention: CountConversion = 'truncate',
 ): CountState {
   let runningCount = state.runningCount
   let observedCards = state.observedCards

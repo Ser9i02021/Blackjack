@@ -14,6 +14,7 @@ export interface PracticeDeal {
   bankroll: number
   wager: number
   seed: number
+  hiLoDrill?: boolean
   target?: CountTarget
 }
 
@@ -57,6 +58,16 @@ export const ruleExamples: PracticeDeal[] = [
     cards: ['Ah', '2c', '7s', '9d', '3h', '8d'],
     hint: 'With two or more decks and doubling on any two cards, compare the coach’s advice. Stand under S17 and double under H17.',
   },
+  ...[3000, 4000].map((bankroll): PracticeDeal => ({
+    ...aces, bankroll, title: bankroll === 3000 ? 'One double left' : 'Two doubles left',
+    cards: ['8h', '6c', '8s', '7d', '2d', '3h'],
+    hint: 'Use six decks, double after split and double on any two. Select Composition and split. Compare the 10 and 11 against 6 with $30 and $40 starting balances.',
+  })),
+  ...['4', '5'].map((middle): PracticeDeal => ({
+    ...aces, title: 'Last split · 8 + ' + middle, bankroll: 8000, seed: 145,
+    cards: ['8h', 'Tc', '8s', '7d', '8d', middle+'h'],
+    hint: 'Use the standard six-deck table and Composition mode. Split twice to see two pairs of eights sharing the last split. Compare the two examples.',
+  })),
 ]
 
 export const countPresets: PracticeDeal[] = [-3, 3].map((running) => ({
@@ -83,6 +94,16 @@ export function countExamples(shoe: ShoeRules): PracticeDeal[] {
   const remaining = Math.max(practiceBounds(shoe).min, 26 * shoe.deckCount)
   return countPresets.map((deal, i) => ({
     ...deal, seed: shoe.deckCount === 1 ? deal.seed : 1, target: { remaining, running: (i ? 1 : -1) * Math.round(6 * remaining / 52) },
+  }))
+}
+
+export function compositionExamples(shoe: ShoeRules): PracticeDeal[] {
+  const remaining = Math.max(practiceBounds(shoe).min, 26 * shoe.deckCount)
+  return [0, 11].map((seed,i) => ({
+    title: i ? 'Zero count B' : 'Zero count A',
+    hint: 'Choose Composition. At the standard six-deck table, compare the same 16 against 10 at a zero count. Expand Unseen cards to see which ranks differ.',
+    cards: ['Th', 'Tc', '6s', '7d', '', ''],
+    wager: 1000, bankroll: 8000, target: { running: 0, remaining }, seed,
   }))
 }
 
@@ -136,4 +157,48 @@ export function createPracticeRound(deal: PracticeDeal, rules = originalShoe) {
   const history = previous.map(() => cardView(game.shoe.drawCard()))
   beginHand(game, deal.wager)
   return { game, history }
+}
+
+export function deviationExamples(shoe: ShoeRules): PracticeDeal[] {
+  const examples: PracticeDeal[] = []
+  function add(title:string, fraction:number, running:number, ranks:string, hint:string) {
+    const remaining = Math.round(52*shoe.deckCount*(1-fraction))
+    const deal:PracticeDeal = {
+      title, hint, hiLoDrill:true, target:{remaining,running}, seed:93,
+      cards:[ranks[0]+'h',ranks[1]+'c',ranks[2]+'s','7d','',''], bankroll:10000,wager:1000,
+    }
+    if (remaining>=23 && !validateDeal(deal,shoe)) examples.push(deal)
+  }
+  for(const depth of [25,50,75]) {
+    add('12 vs 3 · '+depth+'%',depth/100,4,'T32','Keep the running count at +4. Compare the three shoe depths on a six-deck table. Watch how dividing by fewer decks changes the decision.')
+  }
+  for(const running of [0,2]) {
+    add('16 vs 10 · RC '+(running?'+2':'0'),.5,running,'TT6','Use six decks with surrender off. Both examples show a true count of zero after truncation. Compare the full count and the two returns.')
+  }
+  add('12 vs 5 · negative count',.75,-4,'T52','Compare the index with the full calculation at a negative running count.')
+  add('Tens vs 6 · split',.5,3*shoe.deckCount,'T6T','Compare splitting with keeping 20. Check how the remaining balance and hand limit affect resplitting.')
+  add('Insurance vs ace',.5,2*shoe.deckCount,'TA6','Enable insurance. Compare the chance of a ten with the break-even probability before the dealer checks.')
+  add('15 vs 10 · surrender',.5,shoe.deckCount,'TT5','Enable late surrender and compare the half-wager loss with the other choices.')
+  if (shoe.deckCount===6) {
+    const drill:PracticeDeal = {
+      title:'15 vs 10 · plan the hit',hiLoDrill:true,seed:93,
+      hint:'Use S17 and turn off surrender. Open “If you hit next” and check the ace row. Hit once and compare the new recommendation with the plan.',
+      cards:['5h','Tc','Ts','7d','Ad',''],bankroll:10000,wager:1000,target:{remaining:156,running:11},
+    }
+    const followUps:PracticeDeal[] = [
+      drill,
+      {
+        ...drill, title:'10 vs 10 · two hits', cards:['2h','Tc','8s','7d','2d','4s'],
+        target:{remaining:156,running:10},
+        hint:'Use six decks, S17 and double any two. Compare Hit with Double. Take the two and then the four. Check the updated count at 12 and 16.',
+      },
+      ...[156,52].map((remaining):PracticeDeal=>({
+        ...drill, title:'14 vs 10 · '+remaining+' left',cards:['4h','Tc','Ts','7d','Ad','As'],
+        target:{remaining,running:remaining===156?9:3},
+        hint:'Use S17 and late surrender. Choose Deep penetration for 52 cards left. Compare Hit with Surrender, then follow the two aces.',
+      })),
+    ]
+    for(const deal of followUps)if(!validateDeal(deal,shoe))examples.push(deal)
+  }
+  return examples
 }

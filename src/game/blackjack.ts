@@ -268,6 +268,12 @@ function advanceToDecision(game: Game): void {
       game.step(EngineMove.declineInsurance)
       continue
     }
+    // The simulator auto-finishes 21 on the active hand but can stop for
+    // input on a later hand dealt 21 (e.g. ten plus ace after splitting).
+    if (step === GameStep.WaitingForPlayInput && game.focusedHand.cardTotal === 21) {
+      game.step(EngineMove.stand)
+      continue
+    }
     // A second ace can leave the engine waiting on a one-card-only split hand.
     // Its only transition is to finish the hand when resplitting is forbidden.
     if (step === GameStep.WaitingForPlayInput && game.focusedHand.fromAceSplit &&

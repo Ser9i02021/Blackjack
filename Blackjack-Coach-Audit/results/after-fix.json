@@ -1,0 +1,38 @@
+{
+  "legalityChecks": 64800,
+  "illegal": 0,
+  "missingOrExtraActions": 0,
+  "compositions": {
+    "all": {
+      "cases": 26400,
+      "disagreementsFixed": 144,
+      "disagreements": 144,
+      "aboveHalfPercent": 76,
+      "worst": 0.017883443060419668
+    },
+    "default": {
+      "cases": 440,
+      "disagreementsFixed": 1,
+      "disagreements": 1,
+      "aboveHalfPercent": 0,
+      "worst": 0.0007510477460142551
+    }
+  },
+  "chart": {
+    "all": {
+      "cases": 13800,
+      "disagreementsFixed": 0,
+      "disagreements": 0,
+      "aboveHalfPercent": 0,
+      "worst": 0
+    },
+    "default": {
+      "cases": 230,
+      "disagreementsFixed": 0,
+      "disagreements": 0,
+      "aboveHalfPercent": 0,
+      "worst": 0
+    }
+  },
+  "openings": 64800
+}

@@ -1,0 +1,44 @@
+{
+  "opening": {
+    "checked": 60000,
+    "different": 20,
+    "worst": 0.0012844360062660293,
+    "aboveHalfPercent": 0,
+    "wrongSplitChoice": 20
+  },
+  "defaultOpening": {
+    "checked": 100,
+    "different": 0,
+    "worst": 0,
+    "aboveHalfPercent": 0,
+    "wrongSplitChoice": 0
+  },
+  "redraw": {
+    "checked": 1445076,
+    "different": 30156,
+    "worst": 0.16110079234986935,
+    "aboveHalfPercent": 22025,
+    "wrongSplitChoice": 13366
+  },
+  "capReached": {
+    "checked": 620064,
+    "different": 13364,
+    "worst": 0.13503857999427887,
+    "aboveHalfPercent": 9339,
+    "wrongSplitChoice": 0
+  },
+  "canResplit": {
+    "checked": 825012,
+    "different": 16792,
+    "worst": 0.16110079234986935,
+    "aboveHalfPercent": 12686,
+    "wrongSplitChoice": 13366
+  },
+  "defaultRedraw": {
+    "checked": 5850,
+    "different": 35,
+    "worst": 0.009227654078022618,
+    "aboveHalfPercent": 8,
+    "wrongSplitChoice": 35
+  }
+}

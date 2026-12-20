@@ -1,7 +1,7 @@
 import { useRef, useState, type FormEvent } from 'react'
 import { Check, SlidersHorizontal, X } from 'lucide-react'
 import { CountSetup } from './CountSetup'
-import { countExamples, presets, ruleExamples, ranks, suits, validateDeal, type PracticeDeal } from './game/practice'
+import { deviationExamples, compositionExamples, countExamples, presets, ruleExamples, ranks, suits, validateDeal, type PracticeDeal } from './game/practice'
 import { countIndex, signed } from './game/practiceCount'
 import type { ShoeRules } from './game/shoe'
 import './practice.css'
@@ -25,6 +25,8 @@ function CardSelect({ index, initial }: { index: number; initial: string }) {
 
 export function PracticeMenu({ deal, load, shoe }: PracticeSession & { shoe: ShoeRules }) {
   const countPresets = countExamples(shoe)
+  const drills = deviationExamples(shoe)
+  const examples = [...compositionExamples(shoe), ...ruleExamples]
   const dialog = useRef<HTMLDialogElement>(null)
   const initialCards = deal.cards.map((code, i) => i >= 3 && deal.title !== 'Custom hand' ? '' : code)
   const [cards, setCards] = useState(initialCards)
@@ -54,6 +56,16 @@ export function PracticeMenu({ deal, load, shoe }: PracticeSession & { shoe: Sho
   return (
     <aside className="practice-menu" aria-label="Practice hands">
       <span className="eyebrow">PRACTICE HANDS</span>
+      {drills.length>0 && <label className="rule-examples hi-lo-examples">Hi-Lo drills
+        <select value={drills.find(example => example.title === deal.title)?.title ?? ''}
+          onChange={event => {
+            const selected = drills.find(example => example.title === event.target.value)
+            if (selected) load(selected)
+          }}>
+          <option value="" disabled>Compare counts…</option>
+          {drills.map(example => <option key={example.title}>{example.title}</option>)}
+        </select>
+      </label>}
       <div className="preset-list">
         {presets.map((preset) => (
           <button key={preset.title} type="button" aria-pressed={preset.title === deal.title} onClick={() => load(preset)}>
@@ -74,13 +86,13 @@ export function PracticeMenu({ deal, load, shoe }: PracticeSession & { shoe: Sho
         }}><SlidersHorizontal size={15} aria-hidden="true" />Custom hand</button>
       </div>
       <label className="rule-examples">Rule examples
-        <select value={ruleExamples.find((example) => example.title === deal.title)?.title ?? ''}
+        <select value={examples.find((example) => example.title === deal.title)?.title ?? ''}
           onChange={(e) => {
-            const example = ruleExamples.find((item) => item.title === e.target.value)
+            const example = examples.find((item) => item.title === e.target.value)
             if (example) load(example)
           }}>
           <option value="" disabled>Choose a hand…</option>
-          {ruleExamples.map((example) => <option key={example.title}>{example.title}</option>)}
+          {examples.map((example) => <option key={example.title}>{example.title}</option>)}
         </select>
       </label>
       <div className="practice-info">

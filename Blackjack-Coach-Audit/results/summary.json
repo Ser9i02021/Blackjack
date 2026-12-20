@@ -1,0 +1,68 @@
+{
+  "legalityChecks": 64800,
+  "illegal": 0,
+  "missingOrExtraActions": 0,
+  "compositions": {
+    "all": {
+      "cases": 26400,
+      "disagreementsFixed": 146,
+      "disagreements": 146,
+      "aboveHalfPercent": 76,
+      "worst": 0.017883443060419668
+    },
+    "default": {
+      "cases": 440,
+      "disagreementsFixed": 1,
+      "disagreements": 1,
+      "aboveHalfPercent": 0,
+      "worst": 0.0007510477460142551
+    }
+  },
+  "chart": {
+    "all": {
+      "cases": 13800,
+      "disagreementsFixed": 2,
+      "disagreements": 2,
+      "aboveHalfPercent": 0,
+      "worst": 0.0013477075425821772
+    },
+    "default": {
+      "cases": 230,
+      "disagreementsFixed": 0,
+      "disagreements": 0,
+      "aboveHalfPercent": 0,
+      "worst": 0
+    }
+  },
+  "openings": 64800,
+  "histories": {
+    "hard 16": {
+      "n": 450,
+      "wrong": 0,
+      "fallback": 0,
+      "changed": 207
+    },
+    "insurance": {
+      "n": 450,
+      "wrong": 0,
+      "fallback": 0,
+      "changed": 77
+    }
+  },
+  "simulation": {
+    "cases": 25,
+    "draws": 25000000,
+    "comparisons": 75,
+    "coach favored": 68,
+    "alternative favored": 0,
+    "inconclusive": 7
+  },
+  "confirmation": {
+    "cases": 8,
+    "draws": 160000000,
+    "comparisons": 20,
+    "coach favored": 18,
+    "alternative favored": 1,
+    "inconclusive": 1
+  }
+}

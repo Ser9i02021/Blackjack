@@ -20,7 +20,8 @@ import {
   type PlayerAction,
 } from './game/blackjack'
 import { recommendBasicStrategy } from './game/strategy/basicStrategy'
-import { compositionNote } from './game/strategy/compositionStrategy'
+import { JointPanel } from './JointCoach'
+import { jointAdvice, useJointCoach } from './useJointCoach'
 import { calculateCount, createShoeObservationState, observePublicCards, resetShoeObservation } from './game/strategy/exposedCardLedger'
 import { COUNTING_SYSTEMS } from './game/strategy/countingSystems'
 import {
@@ -37,7 +38,9 @@ import {
 import { analyzeShoePenetration } from './game/strategy/tableAnalysis'
 import { createPublicGameState, publicExposedCards } from './game/strategy/publicGameState'
 import { insuranceExplanation } from './game/strategy/explanations'
-import { evaluateCountDeviations } from './game/strategy/countDeviations'
+import { DepthPanel } from './DepthPanel'
+import { useDepth } from './useDepth'
+import { prepareDepth, withDepth } from './game/strategy/countDeviations'
 import { analyzeInsuranceOpportunity } from './game/strategy/insuranceAnalysis'
 import { calculateBetRecommendation, type BettingPolicy } from './game/strategy/bettingAnalysis'
 import {
@@ -62,8 +65,7 @@ import { Event } from '@blackjacktrainer/blackjack-simulator'
 import type { CountingSystemId, StrategyMode, StrategyRecommendation } from './game/strategy/types'
 import './App.css'
 import { PracticeMenu, type PracticeSession } from './PracticeMenu'
-import { compositionAdvice } from './game/practiceCount'
-import { createPracticeRound, countExamples, presets, validateDeal, type PracticeDeal } from './game/practice'
+import { createPracticeRound, deviationExamples, compositionExamples, countExamples, presets, validateDeal, type PracticeDeal } from './game/practice'
 import { standardShoe, validShoe, type ShoeRules } from './game/shoe'
 import { standardRules, validRules } from './game/casinoRules'
 import { TableRules } from './TableRules'
@@ -372,7 +374,8 @@ function Table({ practice, preferences, initial }: {
   const [coachEnabled, setCoachEnabled] = useState(() => preferences.getItem('blackjack-coach-enabled') !== 'false')
   const [strategyMode, setStrategyMode] = useState<StrategyMode>(() => {
     const stored = preferences.getItem('blackjack-strategy-mode')
-    if (countPractice && stored !== 'mathematical-analysis') return 'card-counting'
+    if (practice?.deal.hiLoDrill || stored === 'hi-lo-deviations') return 'hi-lo-deviations'
+    if (countPractice && stored !== 'mathematical-analysis' && stored !== 'composition') return 'card-counting'
     return stored === 'basic' || stored === 'composition' || stored === 'card-counting' || stored === 'mathematical-analysis' || stored === 'classic' || stored === 'exam'
       ? stored
       : 'basic'
@@ -404,7 +407,7 @@ function Table({ practice, preferences, initial }: {
     void revision
     return snapshotGame(game)
   }, [game, revision])
-  const actions = availableActions(game)
+  const actions = useMemo(() => { void revision; return availableActions(game) }, [game, revision])
   const bettingOpen = table.stage === 'betting' || table.stage === 'settled'
   const activeBettingPolicy: 'flat' | 'fixed-fraction' =
     (strategyMode === 'card-counting' || strategyMode === 'mathematical-analysis') &&
@@ -463,9 +466,11 @@ function Table({ practice, preferences, initial }: {
     }
   }, [game, capacity])
 
+  const depthMode = strategyMode === 'hi-lo-deviations'
+  const effectiveSystem = depthMode ? 'hilo' : countingSystem
   const countState = useMemo(
-    () => calculateCount(observationState, countingSystem),
-    [observationState, countingSystem],
+    () => calculateCount(observationState, effectiveSystem),
+    [observationState, effectiveSystem],
   )
 
   useEffect(() => {
@@ -477,36 +482,43 @@ function Table({ practice, preferences, initial }: {
   const insuranceAnalysis = table.stage === 'insurance'
     ? analyzeInsuranceOpportunity(publicState, focusedHand ?? null)
     : null
-  const exactInsuranceVisible = strategyMode !== 'card-counting' || showCount
+  const depthInput = useMemo(() => {
+    const hand = publicState.hands[publicState.focusedHandIndex] ?? publicState.hands[0]
+    if (!coachEnabled || !depthMode || !showCount || !hand) return null
+    return prepareDepth(publicState, countState, hand, actions.map(move => move === 'declineInsurance' ? 'decline-insurance' : move))
+  }, [coachEnabled, depthMode, showCount, publicState, countState, actions])
+  const depth = useDepth(depthInput)
+  const depthPending = depthInput && depth===undefined
+  const exactInsuranceVisible = !depthMode && (strategyMode !== 'card-counting' || showCount)
   const insuranceUnaffordable = !actions.includes('insure')
-  const insuranceRecommendedAction = exactInsuranceVisible && !insuranceUnaffordable
+  const insuranceRecommendedAction = depthPending ? null : depth?.insurance ? depth.rows[0].action : exactInsuranceVisible && !insuranceUnaffordable
     ? insuranceAnalysis?.action ?? 'decline-insurance'
     : 'decline-insurance'
   const usePracticeEV = countPractice && table.cardsRemaining > 0 && coachEnabled && (strategyMode === 'mathematical-analysis' || strategyMode === 'card-counting')
-  const deviationEvaluation = playingHand && !usePracticeEV
-    ? evaluateCountDeviations(publicState, countState, playingHand)
-    : null
   let recommendation: StrategyRecommendation | null = null
 
   if (strategyMode !== 'classic' && playingHand) {
     recommendation = recommendBasicStrategy(publicState, playingHand)
   }
   if (playingHand && table.cardsRemaining === 0) recommendation = null
-  const composition = playingHand ? compositionNote(playingHand) : null
-  const wantsEV = coachEnabled && (usePracticeEV || strategyMode === 'mathematical-analysis')
-  // A very short experimental shoe can run out mid-round. The solver
-  // assumes normal play to settlement, so avoid claiming exact values here.
-  const canAnalyze = wantsEV && table.cardsRemaining >= 10
+  const wantsEV = coachEnabled && (strategyMode === 'composition' || usePracticeEV || strategyMode === 'mathematical-analysis')
+  const canAnalyze = wantsEV && !!playingHand && table.cardsRemaining >= 10
+  const joint = useJointCoach(canAnalyze ? publicState : null)
+  const pending = canAnalyze && joint === undefined
+  const basicMove = recommendation?.action
+  if (depth && recommendation) recommendation = withDepth(recommendation, depth)
+  if (pending || depthPending) recommendation = null
+  if (joint && recommendation) recommendation = jointAdvice(recommendation, joint, publicState)
+
+  // Traditional outcome probabilities and sensitivity tables describe a
+  // single hand. Never compare them to the net of a split round.
+  const compareRules = strategyMode === 'mathematical-analysis' && !!joint &&
+    table.hands.length === 1 && !actions.includes('split')
   const evAnalysis = useMemo(() => (
-    canAnalyze && playingHand
+    compareRules && playingHand
       ? limitedAnalysis(() => analyzeObservableActions(publicState, playingHand))
       : null
-  ), [canAnalyze, publicState, playingHand])
-  const basicMove = recommendation?.action
-  if (usePracticeEV && recommendation && evAnalysis) {
-    recommendation = compositionAdvice(recommendation, evAnalysis)
-  }
-  const compareRules = strategyMode === 'mathematical-analysis' && !!evAnalysis
+  ), [compareRules, publicState, playingHand])
   const dealerRuleComparison = useMemo(() => (
     compareRules && playingHand
       ? limitedAnalysis(() => compareDealerRules(publicState, playingHand)) ?? []
@@ -698,7 +710,7 @@ function Table({ practice, preferences, initial }: {
 
   function changeShoe(next: ShoeRules) {
     if (practice) {
-      const deal = countExamples(next).find((example) => example.title === practice.deal.title) ?? practice.deal
+      const deal = [...deviationExamples(next), ...compositionExamples(next), ...countExamples(next)].find((example) => example.title === practice.deal.title) ?? practice.deal
       const problem = validateDeal(deal, next)
       if (problem) return problem + ' Select a practice preset first or edit your custom hand.'
       practice.load(deal, next)
@@ -951,6 +963,7 @@ function Table({ practice, preferences, initial }: {
               <option value="basic">Basic Strategy</option>
               <option value="composition">Composition</option>
               <option value="card-counting">Card Counting</option>
+              <option value="hi-lo-deviations">Hi-Lo deviations</option>
               <option value="mathematical-analysis">Mathematical Analysis</option>
               {!practice && <option value="exam">Exam</option>}
             </select>
@@ -1209,14 +1222,18 @@ function Table({ practice, preferences, initial }: {
               )}
 
               {playingHand && table.cardsRemaining === 0 && <p className="coach-concise">No cards remain. A requested draw ends this round as a push.</p>}
-              {table.stage === 'insurance' && insuranceAnalysis && (
+              {table.stage === 'insurance' && insuranceAnalysis && !depthPending && (
                 <>
                   <div className="coach-recommendation">
-                    <span>{exactInsuranceVisible ? 'Exact composition insurance' : 'Basic-strategy insurance'}</span>
+                    <span>{depth?.insurance ? 'Hi-Lo insurance' : exactInsuranceVisible ? 'Exact composition insurance' : 'Basic-strategy insurance'}</span>
                     <strong>{insuranceRecommendedAction === 'insure' ? 'INSURE' : 'DECLINE'}</strong>
                   </div>
                   {insuranceUnaffordable ? (
                     <p className="coach-concise">The remaining balance cannot cover insurance. Decline to continue.</p>
+                  ) : depth?.insurance ? (
+                    <DepthPanel result={depth} count={countState} basic="decline-insurance" bet={activeBetCents} />
+                  ) : depthMode ? (
+                    <p className="coach-concise">Basic strategy declines insurance.</p>
                   ) : !exactInsuranceVisible ? (
                     <p className="coach-concise">Basic strategy declines insurance. Reveal the count to see exact-composition insurance and ten-side-count analysis.</p>
                   ) : (
@@ -1237,16 +1254,17 @@ function Table({ practice, preferences, initial }: {
                       Expected net with insurance {formatMoney(Math.round(insuranceAnalysis.evenMoney.insuranceExpectedValuePerMainWager * activeBetCents))}, without insurance {formatMoney(Math.round(insuranceAnalysis.evenMoney.declineExpectedValuePerMainWager * activeBetCents))}. {rules.blackjackPayout === '3:2' ? 'Insurance locks in an even-money win on this natural.' : 'At 6:5, insurance on a natural does not guarantee even money.'}
                     </p>
                   )}
-                  <button type="button" className="coach-details" onClick={() => setExpandedCoach((value) => !value)}>
+                  {!depthMode && <button type="button" className="coach-details" onClick={() => setExpandedCoach((value) => !value)}>
                     {expandedCoach ? 'Hide mathematics' : 'Show mathematics'}
-                  </button>
-                  {expandedCoach && <p className="coach-detailed">{insuranceExplanation(true).detailed}</p>}
+                  </button>}
+                  {!depthMode && expandedCoach && <p className="coach-detailed">{insuranceExplanation(true).detailed}</p>}
                 </>
               )}
 
-              {recommendation && wantsEV && !evAnalysis && (
+              {pending && <p className="coach-detailed" role="status">Comparing legal moves across all open hands…</p>}
+              {recommendation && wantsEV && !joint && (
                 <p className="coach-detailed" role="status">
-                  {canAnalyze ? 'Calculation limit reached.' : 'Too few cards for reliable analysis.'} Showing basic strategy.
+                  {canAnalyze ? 'A complete comparison is unavailable.' : 'Too few cards for reliable analysis.'} Showing basic strategy.
                 </p>
               )}
               {recommendation && (
@@ -1255,14 +1273,10 @@ function Table({ practice, preferences, initial }: {
                     <span>{recommendation.handType}</span>
                     <strong>{recommendation.action.replace('-', ' ').toUpperCase()}</strong>
                   </div>
-                  {usePracticeEV && evAnalysis && <span className="baseline-move">Basic strategy · {basicMove?.toUpperCase()}</span>}
+                  {joint && <span className="baseline-move">Basic strategy · {basicMove?.toUpperCase()}</span>}
                   <p className="coach-concise">{recommendation.concise}</p>
-                  {strategyMode === 'composition' && composition && (
-                    <div className="composition-note">
-                      <strong>{composition.title}</strong>
-                      <span>{composition.explanation}</span>
-                    </div>
-                  )}
+                  {depth && basicMove && <DepthPanel result={depth} count={countState} basic={basicMove} bet={activeBetCents} />}
+                  {joint && playingHand && <JointPanel result={joint} bet={playingHand.betCents} />}
                   <button type="button" className="coach-details" onClick={() => setExpandedCoach((value) => !value)}>
                     {expandedCoach ? 'Hide details' : 'Why this move'}
                   </button>
@@ -1276,7 +1290,14 @@ function Table({ practice, preferences, initial }: {
                 </>
               )}
 
-              {(strategyMode === 'card-counting' || strategyMode === 'composition' || strategyMode === 'mathematical-analysis') && (
+              {depthPending && <p className="coach-detailed" role="status">{depthInput.insurance ? 'Checking the insurance bet…' : 'Calculating the best moves after each possible draw…'}</p>}
+              {depthMode && !depth && !depthPending && <p className="coach-detailed">{
+                !showCount ? 'Reveal the count for Hi-Lo deviations. Basic strategy is active.' :
+                bettingOpen ? 'Hi-Lo plans future draws for the Illustrious 18 and Fab 4 and updates after each hit.' :
+                table.cardsRemaining<23 ? 'Too few cards for this forecast. Using basic strategy.' :
+                'Using basic strategy. Hi-Lo covers selected openings, later hits and hands split from tens against 5 or 6. The count history must be complete.'
+              }</p>}
+              {(depthMode || strategyMode === 'card-counting' || strategyMode === 'composition' || strategyMode === 'mathematical-analysis') && (
                 <div className="count-panel">
                   {(!usePracticeEV || !showCount) && <>
                   <div className="count-row"><span>Running count</span><strong>{showCount ? countState.runningCount : '—'}</strong></div>
@@ -1291,9 +1312,9 @@ function Table({ practice, preferences, initial }: {
                   {shoePenetration.cutCardReached && (
                     <p className="coach-detailed">The configured cut-card penetration has been reached. No count-based entry or wager recommendation is inferred.</p>
                   )}
-                  <div className="count-row"><span>System status</span><strong>{COUNTING_SYSTEMS[countingSystem].status === 'implemented' ? 'Implemented' : 'Reference'}</strong></div>
-                  {deviationEvaluation && (
-                    <p className="coach-detailed"><strong>Playing deviations:</strong> {deviationEvaluation.message}</p>
+                  <div className="count-row"><span>System status</span><strong>{COUNTING_SYSTEMS[effectiveSystem].status === 'implemented' ? 'Implemented' : 'Reference'}</strong></div>
+                  {strategyMode === 'card-counting' && (
+                    <p className="coach-detailed">Select Hi-Lo deviations to compare the index with recursively calculated returns.</p>
                   )}
                   <button type="button" className="coach-details" onClick={() => setShowCount((value) => !value)}>
                     {showCount ? 'Hide count' : 'Reveal count'}
@@ -1301,16 +1322,10 @@ function Table({ practice, preferences, initial }: {
                 </div>
               )}
 
-              {strategyMode === 'mathematical-analysis' && evAnalysis && (
+              {strategyMode === 'mathematical-analysis' && joint && (
                 <div className="ev-panel">
-                  <div className="ev-heading">
-                    <span>Recursive finite-deck EV · per opening wager</span>
-                    <strong>
-                      {evAnalysis.unavailableActions.length > 0
-                        ? `BEST EVALUATED: ${evAnalysis.recommended.toUpperCase()}`
-                        : evAnalysis.recommended.toUpperCase()}
-                    </strong>
-                  </div>
+                  {evAnalysis && <>
+                  <div className="ev-heading">Single-hand outcome probabilities</div>
                   {evAnalysis.actions.map((action) => (
                     <div className="ev-row" key={action.action}>
                       <span>{action.action.toUpperCase()}</span>
@@ -1328,7 +1343,8 @@ function Table({ practice, preferences, initial }: {
                     </p>
                   )}
                   <p className="coach-detailed">{evAnalysis.uncertainty}</p>
-                  {(!dealerRuleComparison.length || !removalEffects.length) && (
+                  </>}
+                  {compareRules && (!dealerRuleComparison.length || !removalEffects.length) && (
                     <small>Some sensitivity calculations exceeded the calculation limit.</small>
                   )}
                   {dealerRuleComparison.length > 0 && (
