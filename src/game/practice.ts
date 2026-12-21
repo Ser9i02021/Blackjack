@@ -118,6 +118,7 @@ export function validateDeal(deal: PracticeDeal, shoe = originalShoe): string | 
   if (!Number.isSafeInteger(deal.wager) || deal.wager < 1000 || deal.wager > 50000 || deal.wager % 2) {
     return 'Use a wager from $10 to $500 in even cents so half the wager is a whole number of cents.'
   }
+  if(shoe.casino?.blackjackPayout==='6:5'&&deal.wager%10)return 'Use a multiple of 10 cents so 6:5 and half-bet payouts settle in whole cents.'
   if (!Number.isSafeInteger(deal.bankroll) || deal.bankroll < deal.wager) return 'Your starting balance must cover the first wager.'
   if (deal.target && !possibleCounts(deal.cards, deal.target.remaining, shoe).includes(deal.target.running)) {
     return 'Choose a reachable count for these cards and shoe depth.'
@@ -198,6 +199,36 @@ export function deviationExamples(shoe: ShoeRules): PracticeDeal[] {
         hint:'Use S17 and late surrender. Choose Deep penetration for 52 cards left. Compare Hit with Surrender, then follow the two aces.',
       })),
     ]
+    for(const bankroll of [10000,2000])followUps.push({
+      ...drill, title:bankroll===10000?'Tens vs 6 · four hands':'Tens vs 6 · last wager',
+      hint:bankroll===10000
+        ? 'Use S17, double after split and a four-hand limit. Split the tens. Follow the coach and watch how each new pair affects the remaining split slots.'
+        : 'Start with $20 and bet $10. Split the tens. Check which actions are still available after you commit the last $10.',
+      cards:['Th','6c','Ts','7d','Td','8d'],seed:0,bankroll,target:{remaining:156,running:18},
+    })
+    followUps.push({
+      ...drill, title:'Tens vs 6 · the waiting 12',seed:0,bankroll:2000,
+      cards:['Th','6c','Ts','7d','6d','2d'],target:{remaining:156,running:-3},
+      hint:'Experiment with two deliberate departures. Split against the advice, then compare two runs. Stand on 16 in one run and hit it in the other. Does the coach change its advice for the 12?',
+    })
+    if(shoe.casino?.insurance!==false){
+      for(const [title,seed] of [['fewer tens',3],['break even',1],['more tens',0]] as const){
+        followUps.push({...drill,title:'Insurance · '+title,seed,cards:['Th','Ac','6s','7d','',''],target:{remaining:155,running:9},
+          hint:'Compare all three insurance drills. Each starts at +9 with 155 cards left. Switch from Hi-Lo deviations to Composition to see what counting the tens adds.'})
+      }
+      followUps.push({...drill,title:'Insurance · natural',cards:['Ah','Ac','Ts','7d','',''],target:{remaining:156,running:12},
+        hint:'Compare the two possible profits at 3:2. Change the payout to 6:5 and check whether insurance still locks in the same amount.'})
+    }
+    followUps.push({
+      ...drill, title:'Two 12s · shared information',seed:1,bankroll:2000,
+      cards:['Th','6c','Ts','7d','2h','2s'],target:{remaining:158,running:-4},
+      hint:'Experiment only. Use six decks and S17. Stand is best on 20. Deliberately split once to reach two 12s. Compare standing and hitting on the first 12, then check the advice on the second.',
+    })
+    for(const running of [12,14])followUps.push({
+      ...drill,title:'Tens vs 6 · RC +'+running,cards:['Th','6c','Ts','7d','',''],
+      target:{remaining:156,running},
+      hint:'With six decks and S17, compare +12 and +14 at 156 cards left. Both truncate to +4. Watch the difference between splitting and keeping 20.',
+    })
     for(const deal of followUps)if(!validateDeal(deal,shoe))examples.push(deal)
   }
   return examples

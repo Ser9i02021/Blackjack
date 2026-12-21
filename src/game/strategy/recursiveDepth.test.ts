@@ -80,13 +80,83 @@ describe('recursive Hi-Lo decisions',()=>{
     playAction(game,'stand')
     expect(view().result.hands).toBe(1)
   })
-  it('compares a complete two-hand tree with the explicitly limited split forecast',()=>{
-    const q:RecursiveQuery={rules:{...standardRules,deckCount:6,maxSplitHands:2,shufflePenetration:.75,hitSplitAces:false,insurancePayout:'2:1'},
-      left:154,running:16,up:6,cards:[[10,6],[10,2]],active:0,choices:['hit','stand','double'],spare:1}
-    const full=optimizeCount(q)!
-    const restricted=optimizeCount(q,1)!
-    expect(full.limited).toBe(false)
-    expect(restricted.limited).toBe(true)
-    for(const row of full.rows)expect(row.weight>=restricted.rows.find(x=>x.action===row.action)!.weight).toBe(true)
+  const q:RecursiveQuery={rules:{...standardRules,deckCount:6,shufflePenetration:.75,hitSplitAces:false,insurancePayout:'2:1'},
+    left:156,running:18,up:6,cards:[[10,10]],active:0,choices:['hit','stand','double','split'],spare:9}
+  it('matches the unpruned exact one-deck calculation at 25 cards left',()=>{
+    const one={...q,rules:{...q.rules,deckCount:1},up:5,left:25,running:-2}
+    const r=optimizeCount(one,undefined,true)!
+    expect(r.cached).toBe(true)
+    expect(r.rows[0].action).toBe('stand')
+    const split=r.rows.find(row=>row.action==='split')!
+    expect(split.weight*2602653209585336407500n).toBe(2n*r.mass*1037858743962801122827n)
   })
+  it('returns no result if interrupted and never scores a partially explored tree',()=>{
+    expect(optimizeCount(q,1)).toBeNull()
+    expect(optimizeCount({...q,spare:0})).toBeNull()
+    expect(optimizeCount({...q,up:2})).toBeNull()
+    expect(optimizeCount({...q,cards:[[8,8]]})).toBeNull()
+  })
+  it('reuses only a matching full-funding opening and reproduces the exact weights',()=>{
+    const raw=optimizeCount(q)!
+    expect(raw.pruned).toBeGreaterThan(0)
+    const fast=optimizeCount({...q,spare:7},undefined,true)!
+    expect(fast.cached).toBe(true)
+    expect(fast.rows).toEqual(raw.rows)
+    for(const rules of [{hitSoft17:true},{maxSplitHands:3},{doubleAfterSplit:false},{doubleRule:'9-11' as const},{deckCount:8}]){
+      expect(optimizeCount({...q,rules:{...q.rules,...rules}},3,true)).toBeNull()
+    }
+    expect(optimizeCount({...q,spare:6},3,true)).toBeNull()
+    expect(optimizeCount({...q,running:19},3,true)).toBeNull()
+  },30000)
+  it.each([false,true])('agrees exactly with a two-hand search without the group bounds, H17 %s',(hitSoft17)=>{
+    const test={...q,running:-3,rules:{...q.rules,hitSoft17,maxSplitHands:2}}
+    const a=optimizeCount(test)!
+    const b=optimizeCount(test,undefined,false,false)!
+    expect(a.pruned).toBeGreaterThan(0)
+    expect(a.rows).toEqual(b.rows)
+    expect(a.mass).toBe(b.mass)
+  },30000)
+  it('reaches four hands, preserves a tie and reserves the final split for the later pair',()=>{
+    const {game,view}=round(drills.find(d=>d.title==='Tens vs 6 · four hands')!)
+    for(const [move,slots,running] of [
+      ['split',3,18],['split',2,17],['stand',1,15],['stand',1,15],['split',1,15],['stand',0,15],
+    ] as const){
+      const {result,count,state}=view()
+      expect(count.runningCount).toBe(running)
+      expect(result.slots).toBe(slots)
+      expect(result.rows[0].action).toBe(move)
+      expect(result.cached).toBe(slots===3)
+      if(slots===1&&state.focusedHandIndex===0){
+        expect(result.rows[1].action).toBe('split')
+        expect(result.rows[0].weight).toEqual(result.rows[1].weight)
+      }
+      if(!slots)expect(state.hands).toHaveLength(4)
+      playAction(game,move)
+    }
+    expect(snapshotGame(game).stage).toBe('settled')
+  },30000)
+  it('updates a waiting 12 after a bust, including the information in the bust card',()=>{
+    const deal=drills.find(d=>d.title==='Tens vs 6 · the waiting 12')!
+    for(const move of ['hit','stand'] as const){
+      const {game,view}=round(deal)
+      playAction(game,'split')
+      const {result}=view()
+      expect(result.branches.find(b=>b.rank===10)?.move).toBe('#2 hit')
+      expect(result.branches.reduce((s,b)=>s+b.ev*b.probability,0)).toBeCloseTo(result.rows.find(r=>r.action==='hit')!.ev,13)
+      playAction(game,move)
+      const next=view()
+      expect(next.state.hands[1].total).toBe(12)
+      expect(next.count.runningCount).toBe(move==='hit'?-2:-1)
+      expect(next.result.rows[0].action).toBe(move)
+    }
+  })
+  it('accounts for spending the last spare bet on a double before the second pair',()=>{
+    const base:RecursiveQuery={...q,left:154,running:18,cards:[[10,8],[10,10]],choices:['hit','stand','double'],spare:1}
+    const a=optimizeCount(base)!
+    const b=optimizeCount({...base,rules:{...base.rules,maxSplitHands:2}})!
+    const weight=(r:typeof a,move:string)=>r.rows.find(x=>x.action===move)!.weight
+    expect(weight(a,'double')).toBe(weight(b,'double'))
+    expect(weight(a,'stand')).toBeGreaterThan(weight(b,'stand'))
+    expect(a.branches.find(x=>x.rank===10)?.move).toBe('#2 split')
+  },30000)
 })

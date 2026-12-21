@@ -115,7 +115,7 @@ export function PracticeMenu({ deal, load, shoe }: PracticeSession & { shoe: Sho
           <div className="editor-fields">
             {[0, 2, 1, 3, 4, 5].map((index) => <CardSelect key={index} index={index} initial={initialCards[index]} />)}
             <label>Starting balance ($)<input name="bankroll" type="number" required min="10" step="0.01" defaultValue={deal.bankroll / 100} /></label>
-            <label>Wager ($)<input name="wager" type="number" required min="10" max="500" step="0.02" defaultValue={deal.wager / 100} /></label>
+            <label>Wager ($)<input name="wager" type="number" required min="10" max="500" step={shoe.casino?.blackjackPayout==='6:5'?'0.10':'0.02'} defaultValue={deal.wager / 100} /></label>
           </div>
           <CountSetup key={editId} shoe={shoe} cards={cards} initial={deal.target} />
           <p>Only exposed cards inform the coach. Select “Any card” for a random draw.</p>

@@ -73,7 +73,8 @@ describe('Hi-Lo opening comparisons',()=>{
     const q={a:10,b:6,up:1,left:308,running:-1,decks:6,hitSoft17:false,choices:['insure' as const]}
     expect(scoreDepth(q)?.rows[0].ev).toBeCloseTo((3*95/309-1)/2,13)
     expect(scoreDepth({...q,running:4})).toBeNull()
-    expect(scoreDepth({...q,left:22})).toBeNull()
+    expect(scoreDepth({...q,left:22})).not.toBeNull()
+    expect(scoreDepth({...q,left:22,choices:['hit']})).toBeNull()
   })
 })
 

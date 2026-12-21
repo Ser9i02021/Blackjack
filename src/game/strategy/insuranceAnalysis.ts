@@ -32,7 +32,7 @@ export function analyzeInsuranceOpportunity(
   publicState: PublicGameState,
   hand: HandView | null,
 ): InsuranceAnalysis | null {
-  if (!publicState.rules.insurance || publicState.dealerUpcard?.rank !== 'A') return null
+  if (publicState.stage !== 'insurance' || !publicState.rules.insurance || publicState.dealerUpcard?.rank !== 'A') return null
 
   const composition = composeRemainingDeck(publicState)
   const unknownCards = composition.reduce((sum, count) => sum + count, 0)
@@ -40,7 +40,7 @@ export function analyzeInsuranceOpportunity(
 
   const tenCardsRemaining = composition[TEN_VALUE_INDEX] ?? 0
   const tenCardProbability = tenCardsRemaining / unknownCards
-  const expectedValuePerInsuranceWager = 3 * tenCardProbability - 1
+  const expectedValuePerInsuranceWager = (3 * tenCardsRemaining - unknownCards) / unknownCards
   const isBreakEven = Math.abs(expectedValuePerInsuranceWager) < 1e-12
   const isProfitable = expectedValuePerInsuranceWager > 0 && !isBreakEven
   const action = isProfitable ? 'insure' : 'decline-insurance'
@@ -68,7 +68,7 @@ export function analyzeInsuranceOpportunity(
   }
 }
 
-function analyzeEvenMoney(tenCardProbability: number, rate: number): EvenMoneyAnalysis {
+export function analyzeEvenMoney(tenCardProbability: number, rate: number): EvenMoneyAnalysis {
   const insuranceExpectedValuePerMainWager = tenCardProbability + (1 - tenCardProbability) * (rate - 0.5)
   const declineExpectedValuePerMainWager = rate * (1 - tenCardProbability)
   const insuranceVariancePerMainWagerSquared = tenCardProbability * (1 - tenCardProbability) * (1.5 - rate) ** 2

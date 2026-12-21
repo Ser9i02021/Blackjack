@@ -37,7 +37,8 @@ import {
 } from './game/strategy/expectedValue'
 import { analyzeShoePenetration } from './game/strategy/tableAnalysis'
 import { createPublicGameState, publicExposedCards } from './game/strategy/publicGameState'
-import { insuranceExplanation } from './game/strategy/explanations'
+import { InsurancePanel } from './InsurancePanel'
+import { preDealContext } from './game/strategy/betContext'
 import { DepthPanel } from './DepthPanel'
 import { useDepth } from './useDepth'
 import { prepareDepth, withDepth } from './game/strategy/countDeviations'
@@ -64,6 +65,7 @@ import {
 import { Event } from '@blackjacktrainer/blackjack-simulator'
 import type { CountingSystemId, StrategyMode, StrategyRecommendation } from './game/strategy/types'
 import './App.css'
+import { SessionLauncher, SessionLab } from './SessionLab'
 import { PracticeMenu, type PracticeSession } from './PracticeMenu'
 import { createPracticeRound, deviationExamples, compositionExamples, countExamples, presets, validateDeal, type PracticeDeal } from './game/practice'
 import { standardShoe, validShoe, type ShoeRules } from './game/shoe'
@@ -306,7 +308,18 @@ function initialShoe(): ShoeRules {
 }
 
 function App() {
-  const [round, setRound] = useState(() => ({ deal: presets[0], id: 0, shoe: initialShoe() }))
+  if (document.documentElement.hasAttribute('data-session-lab') && !new URLSearchParams(location.search).has('practice')) return <SessionLab />
+  return <Game />
+}
+
+function Game() {
+  const [round, setRound] = useState(() => {
+    const shoe = initialShoe()
+    const params = new URLSearchParams(location.search)
+    const title = params.has('practice') ? params.get('drill') : null
+    const sample = title ? deviationExamples(shoe).find(d=>d.title===title) : null
+    return { deal: sample ?? presets[0], id: 0, shoe }
+  })
   const [memory] = useState(() => {
     const values = new Map<string, string>()
     return {
@@ -409,32 +422,39 @@ function Table({ practice, preferences, initial }: {
   }, [game, revision])
   const actions = useMemo(() => { void revision; return availableActions(game) }, [game, revision])
   const bettingOpen = table.stage === 'betting' || table.stage === 'settled'
-  const activeBettingPolicy: 'flat' | 'fixed-fraction' =
-    (strategyMode === 'card-counting' || strategyMode === 'mathematical-analysis') &&
-    bettingPolicy === 'fixed-fraction'
-      ? 'fixed-fraction'
-      : 'flat'
+  const depthMode = strategyMode === 'hi-lo-deviations'
+  const effectiveSystem = depthMode ? 'hilo' : countingSystem
+  const countState = useMemo(
+    () => calculateCount(observationState, effectiveSystem),
+    [observationState, effectiveSystem],
+  )
+
+  const rules = shoe.casino ?? standardRules
+  const chipStep=rules.blackjackPayout==='6:5'?10:2
+  const hasBetPanel=depthMode||strategyMode==='card-counting'||strategyMode==='mathematical-analysis'
+  const context=bettingOpen&&!practice&&hasBetPanel?preDealContext(shoe,countState,table.cardsRemaining,showCount):null
+  const rampReady=depthMode&&context?.payout==='3:2'
+  const activeBettingPolicy = hasBetPanel && bettingPolicy==='fixed-fraction' ? 'fixed-fraction'
+    : bettingPolicy==='count-ramp' && rampReady && coachEnabled ? 'count-ramp' : 'flat'
   const bettingRecommendation = useMemo(() => calculateBetRecommendation({
-    policy: activeBettingPolicy,
+    policy: activeBettingPolicy, context, increment:chipStep,
     bankrollCents: table.balanceCents,
     baseWagerCents: betDollars * 100,
     minimumWagerCents: minimumBetDollars * 100,
     maximumWagerCents: maximumBetDollars * 100,
     fixedBankrollFraction: fixedBankrollPercent / 100,
   }), [
-    activeBettingPolicy,
+    activeBettingPolicy, context, chipStep,
     betDollars,
     minimumBetDollars,
     maximumBetDollars,
     fixedBankrollPercent,
     table.balanceCents,
   ])
-  const currentBetCents = Math.floor((bettingRecommendation.suggestedWagerCents ?? 0) / 2) * 2
+  const currentBetCents = bettingRecommendation.suggestedWagerCents ?? 0
   const canAffordBet = bettingRecommendation.status === 'recommended'
   const activeBetCents = table.hands[0]?.betCents ?? currentBetCents
-  const projectedWagerFraction = table.balanceCents > 0
-    ? Math.min(1, Math.max(Number.EPSILON, currentBetCents / table.balanceCents))
-    : Math.min(1, fixedBankrollPercent / 100)
+  const projectedWagerFraction=fixedBankrollPercent/100
   const riskRuinThresholdCents = Math.max(
     minimumBetDollars * 100,
     activeBettingPolicy === 'flat' ? Math.max(minimumBetDollars * 100, currentBetCents) : 0,
@@ -466,13 +486,6 @@ function Table({ practice, preferences, initial }: {
     }
   }, [game, capacity])
 
-  const depthMode = strategyMode === 'hi-lo-deviations'
-  const effectiveSystem = depthMode ? 'hilo' : countingSystem
-  const countState = useMemo(
-    () => calculateCount(observationState, effectiveSystem),
-    [observationState, effectiveSystem],
-  )
-
   useEffect(() => {
     preferences.setItem('blackjack-show-count', String(showCount))
   }, [showCount, preferences])
@@ -489,7 +502,9 @@ function Table({ practice, preferences, initial }: {
   }, [coachEnabled, depthMode, showCount, publicState, countState, actions])
   const depth = useDepth(depthInput)
   const depthPending = depthInput && depth===undefined
-  const exactInsuranceVisible = !depthMode && (strategyMode !== 'card-counting' || showCount)
+  const exactInsuranceVisible = strategyMode==='composition' || strategyMode==='mathematical-analysis' || (strategyMode==='card-counting'&&showCount)
+  const sideEV=depth?.insurance?depth.rows.find(r=>r.action==='insure')?.ev:undefined
+  const insuranceP=sideEV!==undefined?(1+2*sideEV)/3:exactInsuranceVisible?insuranceAnalysis?.tenCardProbability:undefined
   const insuranceUnaffordable = !actions.includes('insure')
   const insuranceRecommendedAction = depthPending ? null : depth?.insurance ? depth.rows[0].action : exactInsuranceVisible && !insuranceUnaffordable
     ? insuranceAnalysis?.action ?? 'decline-insurance'
@@ -546,7 +561,8 @@ function Table({ practice, preferences, initial }: {
     startingBankrollCents: table.balanceCents,
     minimumWagerCents: minimumBetDollars * 100,
     maximumWagerCents: maximumBetDollars * 100,
-    wagerSizingMethod: activeBettingPolicy,
+    wagerSizingMethod: activeBettingPolicy==='fixed-fraction'?'fixed-fraction':'flat',
+    wagerIncrement:chipStep,
     flatWagerCents: Math.max(minimumBetDollars * 100, currentBetCents),
     wagerFraction: projectedWagerFraction,
     sessionRounds: riskSessionRounds,
@@ -561,7 +577,7 @@ function Table({ practice, preferences, initial }: {
     maximumBetDollars,
     activeBettingPolicy,
     currentBetCents,
-    projectedWagerFraction,
+    projectedWagerFraction,chipStep,
     riskSessionRounds,
     riskTargetMultiplier,
     assumeRepresentativeSample,
@@ -675,7 +691,7 @@ function Table({ practice, preferences, initial }: {
   }
 
   function changeMinimumBet(value: string) {
-    const parsed = Number(value)
+    const parsed = Math.round(Number(value))
     if (!Number.isFinite(parsed)) return
     const nextMinimum = Math.min(maximumBetDollars, Math.max(10, Math.min(500, parsed)))
     setMinimumBetDollars(nextMinimum)
@@ -683,7 +699,7 @@ function Table({ practice, preferences, initial }: {
   }
 
   function changeMaximumBet(value: string) {
-    const parsed = Number(value)
+    const parsed = Math.round(Number(value))
     if (!Number.isFinite(parsed)) return
     const nextMaximum = Math.max(minimumBetDollars, Math.min(500, Math.max(10, parsed)))
     setMaximumBetDollars(nextMaximum)
@@ -691,6 +707,7 @@ function Table({ practice, preferences, initial }: {
   }
 
   function setMode(mode: StrategyMode) {
+    if (bettingPolicy==='count-ramp') setBettingPolicy('flat')
     setStrategyMode(mode)
     preferences.setItem('blackjack-strategy-mode', mode)
     if (mode === 'card-counting' || mode === 'mathematical-analysis') {
@@ -698,7 +715,13 @@ function Table({ practice, preferences, initial }: {
     }
   }
 
+  function toggleCount(){
+    if(bettingPolicy==='count-ramp')setBettingPolicy('flat')
+    setShowCount(value=>!value)
+  }
+
   function setCoach(enabled: boolean) {
+    if(!enabled&&bettingPolicy==='count-ramp')setBettingPolicy('flat')
     setCoachEnabled(enabled)
     preferences.setItem('blackjack-coach-enabled', String(enabled))
   }
@@ -717,6 +740,7 @@ function Table({ practice, preferences, initial }: {
     } else {
       if (!bettingOpen || comparisonRunning) return 'Finish the hand or comparison first.'
       const total = next.deckCount * 52
+      if(bettingPolicy==='count-ramp')setBettingPolicy('flat')
       setMachine({ game: createGame(table.balanceCents, next), history: [], shoe: next })
       setObservationState((state) => resetShoeObservation(state, total, total))
       setCompositionTableResult(null)
@@ -731,11 +755,10 @@ function Table({ practice, preferences, initial }: {
   }
 
   const countVisible = showCount && coachEnabled && strategyMode !== 'exam' && strategyMode !== 'classic'
-  const rules = shoe.casino ?? standardRules
   const locked = !practice && (!bettingOpen || comparisonRunning)
   const shoePanel = <>
     <ShoePanel shoe={shoe} stats={shoePenetration} count={countState} hidden={!countVisible}
-    onToggle={coachEnabled && strategyMode !== 'classic' && strategyMode !== 'exam' ? () => setShowCount(!showCount) : undefined}
+    onToggle={coachEnabled && strategyMode !== 'classic' && strategyMode !== 'exam' ? toggleCount : undefined}
     locked={locked} practice={!!practice} onApply={(next) => changeShoe({ ...next, casino: rules })} />
     <TableRules rules={rules} practice={!!practice} locked={locked} onApply={(casino) => changeShoe({ ...shoe, casino })} />
   </>
@@ -860,11 +883,11 @@ function Table({ practice, preferences, initial }: {
                 <div className="wager-control">
                   <span className="eyebrow">YOUR WAGER</span>
                   <div className="wager-stepper">
-                    <button type="button" className="icon-button" onClick={() => adjustBet(-5)} disabled={activeBettingPolicy === 'fixed-fraction' || betDollars <= minimumBetDollars} aria-label="Decrease wager">
+                    <button type="button" className="icon-button" onClick={() => adjustBet(-5)} disabled={activeBettingPolicy !== 'flat' || betDollars <= minimumBetDollars} aria-label="Decrease wager">
                       <Minus size={16} />
                     </button>
                     <strong>{formatMoney(currentBetCents)}</strong>
-                    <button type="button" className="icon-button" onClick={() => adjustBet(5)} disabled={activeBettingPolicy === 'fixed-fraction' || betDollars >= maximumBetDollars} aria-label="Increase wager">
+                    <button type="button" className="icon-button" onClick={() => adjustBet(5)} disabled={activeBettingPolicy !== 'flat' || betDollars >= maximumBetDollars} aria-label="Increase wager">
                       <Plus size={16} />
                     </button>
                   </div>
@@ -956,6 +979,7 @@ function Table({ practice, preferences, initial }: {
             </label>
           </div>
 
+          {!practice && <SessionLauncher />}
           <label className="mode-select">
             <span>Mode</span>
             <select value={strategyMode} onChange={(event) => setMode(event.target.value as StrategyMode)}>
@@ -1016,15 +1040,16 @@ function Table({ practice, preferences, initial }: {
                 </div>
               )}
 
-              {!practice && bettingOpen && (strategyMode === 'card-counting' || strategyMode === 'mathematical-analysis') && (
+              {!practice && bettingOpen && hasBetPanel && (
                 <div className="betting-panel">
                   <span className="eyebrow">BETTING ANALYSIS · SIMULATED ONLY</span>
+                  {bettingPolicy==='count-ramp'&&!rampReady&&<p className="joint-limit">The ramp is paused. This deal uses your flat wager.</p>}
                   <label className="mode-select">
                     <span>Betting policy</span>
                     <select value={bettingPolicy} onChange={(event) => setBettingPolicy(event.target.value as BettingPolicy)}>
                       <option value="flat">Flat wager</option>
                       <option value="fixed-fraction">Fixed bankroll fraction</option>
-                      <option value="count-ramp" disabled>Count ramp · needs calibrated edge</option>
+                      <option value="count-ramp" disabled={!rampReady}>1–4 Hi-Lo ramp · simulation</option>
                       <option value="full-kelly" disabled>Full Kelly · unavailable</option>
                       <option value="half-kelly" disabled>Half Kelly · unavailable</option>
                       <option value="quarter-kelly" disabled>Quarter Kelly · unavailable</option>
@@ -1056,17 +1081,23 @@ function Table({ practice, preferences, initial }: {
                   <div className="count-row"><span>Simulated bankroll</span><strong>{formatMoney(table.balanceCents)}</strong></div>
                   <div className="count-row"><span>Running count</span><strong>{showCount ? countState.runningCount : 'Hidden'}</strong></div>
                   <div className="count-row"><span>True count</span><strong>{showCount ? (countState.trueCount === null ? 'N/A' : countState.trueCount) : 'Hidden'}</strong></div>
-                  <div className="count-row"><span>Estimated player advantage</span><strong>Unavailable</strong></div>
-                  <div className="count-row"><span>Estimated house advantage</span><strong>Unavailable</strong></div>
+                  {context && <div className="joint-panel predeal">
+                    <div className="joint-title">Basic play benchmark · {context.payout}</div>
+                    <div className="count-row"><span>Next deal · TC {context.band}</span><strong>{(context.mean*100).toFixed(3)}%</strong></div>
+                    <p>{context.fresh?'Shuffle before the next deal. ':''}Mean per opening wager. 95% interval {((context.mean-1.96*context.se)*100).toFixed(3)}% to {((context.mean+1.96*context.se)*100).toFixed(3)}%.</p>
+                    <p>Six decks, 75% cut, basic play and no insurance. TC means true count truncated toward zero. This average groups different depths. Your play can change the return.</p>
+                  </div>}
+                  {!rampReady&&<p className="coach-detailed">The simulated ramp requires Hi-Lo deviations, a visible count and Standard casino rules with six decks, 75% cut and 3:2 payout.</p>}
+                  {rampReady&&<p className="coach-detailed">The 1–4 ramp bets the minimum through +1, twice it at +2, three times at +3 and four times at +4 or higher. Hiding the count or changing modes resets the ramp to flat.</p>}
                   <div className="count-row"><span>Suggested wager</span><strong>{bettingRecommendation.suggestedWagerCents === null ? 'Unavailable' : formatMoney(bettingRecommendation.suggestedWagerCents)}</strong></div>
                   <p className="coach-detailed">{bettingRecommendation.explanation}</p>
-                  <p className="coach-detailed">Playing decisions and wager sizing are separate. No positive edge is inferred from a positive true count, and wagers are never increased because of prior losses.</p>
+                  <p className="coach-detailed">Wagers use {chipStep}¢ increments so payouts settle in whole cents. The ramp is an experiment. It increases the amount at risk.</p>
                 </div>
               )}
 
               {!practice && (strategyMode === 'card-counting' || strategyMode === 'mathematical-analysis') && (
                 <section className="risk-panel" aria-label="Bankroll and session risk">
-                  <span className="eyebrow">BANKROLL &amp; SESSION RISK</span>
+                  <span className="eyebrow">RISK FROM YOUR HAND HISTORY</span>
                   <p className="coach-detailed">
                     Uses completed round outcomes: net profit and total stakes include split hands, doubles, naturals, and insurance. Risk paths use your selected flat or fixed-fraction wager method.
                   </p>
@@ -1112,7 +1143,7 @@ function Table({ practice, preferences, initial }: {
                   {bankrollRisk.status === 'estimated' && (
                     <>
                       <div className="risk-model-label">Exploratory empirical bootstrap · {bankrollRisk.metrics.simulationPaths.toLocaleString()} paths × {bankrollRisk.metrics.sessionRounds} rounds</div>
-                      <div className="count-row"><span>Expected profit / 100 rounds at current opening wager</span><strong>{formatMoney(bankrollRisk.metrics.expectedProfitPer100RoundsPerOpeningWager * activeBetCents)}</strong></div>
+                      <div className="count-row"><span>Expected profit / 100 rounds at current opening wager</span><strong>{formatMoney(bankrollRisk.metrics.expectedProfitPer100RoundsPerOpeningWager * currentBetCents)}</strong></div>
                       <div className="count-row"><span>Expected return / total amount wagered</span><strong>{(bankrollRisk.metrics.expectedReturnPerUnitWagered * 100).toFixed(2)}%</strong></div>
                       <div className="count-row"><span>Standard deviation / opening wager</span><strong>{(bankrollRisk.metrics.standardDeviationPerOpeningWager * 100).toFixed(2)}%</strong></div>
                       <div className="count-row"><span>Variance / opening wager²</span><strong>{bankrollRisk.metrics.variancePerOpeningWager.toFixed(4)}</strong></div>
@@ -1232,32 +1263,18 @@ function Table({ practice, preferences, initial }: {
                     <p className="coach-concise">The remaining balance cannot cover insurance. Decline to continue.</p>
                   ) : depth?.insurance ? (
                     <DepthPanel result={depth} count={countState} basic="decline-insurance" bet={activeBetCents} />
-                  ) : depthMode ? (
-                    <p className="coach-concise">Basic strategy declines insurance.</p>
+                  ) : depthMode || strategyMode==='basic' ? (
+                    <p className="coach-concise">Basic strategy declines insurance. A full deck has 16 ten-valued cards out of 52, below the one-third threshold.</p>
                   ) : !exactInsuranceVisible ? (
                     <p className="coach-concise">Basic strategy declines insurance. Reveal the count to see exact-composition insurance and ten-side-count analysis.</p>
                   ) : (
                     <>
                       <p className="coach-concise">{insuranceAnalysis.explanation}</p>
-                      <div className="count-row"><span>Dealer ten probability</span><strong>{(insuranceAnalysis.tenCardProbability * 100).toFixed(2)}%</strong></div>
-                      <div className="count-row"><span>Insurance EV per side-bet unit</span><strong>{insuranceAnalysis.expectedValuePerInsuranceWager >= 0 ? '+' : ''}{(insuranceAnalysis.expectedValuePerInsuranceWager * 100).toFixed(2)}%</strong></div>
-                      <p className="coach-detailed">
-                        {insuranceAnalysis.tenCardsRemaining} ten-valued cards among {insuranceAnalysis.unknownCards} unseen cards; break-even is 33.33%. The exact composition uses visible cards and leaves the hidden hole card unknown.
-                      </p>
-                      <p className="coach-detailed">
-                        Basic strategy normally declines insurance. This exact-composition decision is separate from the main hand; a positive side-bet EV does not mean the player has a positive overall hand advantage.
-                      </p>
+                      <p className="coach-detailed">{insuranceAnalysis.tenCardsRemaining} ten-valued cards among {insuranceAnalysis.unknownCards} unseen cards, including the hidden dealer card.</p>
                     </>
                   )}
-                  {exactInsuranceVisible && !insuranceUnaffordable && insuranceAnalysis.evenMoney && (
-                    <p className="coach-detailed">
-                      Expected net with insurance {formatMoney(Math.round(insuranceAnalysis.evenMoney.insuranceExpectedValuePerMainWager * activeBetCents))}, without insurance {formatMoney(Math.round(insuranceAnalysis.evenMoney.declineExpectedValuePerMainWager * activeBetCents))}. {rules.blackjackPayout === '3:2' ? 'Insurance locks in an even-money win on this natural.' : 'At 6:5, insurance on a natural does not guarantee even money.'}
-                    </p>
-                  )}
-                  {!depthMode && <button type="button" className="coach-details" onClick={() => setExpandedCoach((value) => !value)}>
-                    {expandedCoach ? 'Hide mathematics' : 'Show mathematics'}
-                  </button>}
-                  {!depthMode && expandedCoach && <p className="coach-detailed">{insuranceExplanation(true).detailed}</p>}
+                  {insuranceP!==undefined && !insuranceUnaffordable &&
+                    <InsurancePanel probability={insuranceP} bet={activeBetCents} natural={!!table.hands[0]?.blackjack} payout={rules.blackjackPayout} bankroll={table.balanceCents} />}
                 </>
               )}
 
@@ -1290,10 +1307,11 @@ function Table({ practice, preferences, initial }: {
                 </>
               )}
 
-              {depthPending && <p className="coach-detailed" role="status">{depthInput.insurance ? 'Checking the insurance bet…' : 'Calculating the best moves after each possible draw…'}</p>}
+              {depthPending && <p className="coach-detailed" role="status">{depthInput.insurance ? 'Checking the insurance bet…' : depthInput.query.cards.length>1 || depthInput.query.choices.includes('split') ? 'Calculating returns across split hands… You can keep playing.' : 'Calculating the best moves after each possible draw…'}</p>}
               {depthMode && !depth && !depthPending && <p className="coach-detailed">{
                 !showCount ? 'Reveal the count for Hi-Lo deviations. Basic strategy is active.' :
                 bettingOpen ? 'Hi-Lo plans future draws for the Illustrious 18 and Fab 4 and updates after each hit.' :
+                depthInput ? 'The recursive calculation could not finish for this shoe. Using basic strategy.' :
                 table.cardsRemaining<23 ? 'Too few cards for this forecast. Using basic strategy.' :
                 'Using basic strategy. Hi-Lo covers selected openings, later hits and hands split from tens against 5 or 6. The count history must be complete.'
               }</p>}
@@ -1316,7 +1334,7 @@ function Table({ practice, preferences, initial }: {
                   {strategyMode === 'card-counting' && (
                     <p className="coach-detailed">Select Hi-Lo deviations to compare the index with recursively calculated returns.</p>
                   )}
-                  <button type="button" className="coach-details" onClick={() => setShowCount((value) => !value)}>
+                  <button type="button" className="coach-details" onClick={toggleCount}>
                     {showCount ? 'Hide count' : 'Reveal count'}
                   </button>
                 </div>

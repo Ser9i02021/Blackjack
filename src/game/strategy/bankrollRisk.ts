@@ -6,6 +6,7 @@ export interface BankrollRiskRequest {
   wagerSizingMethod: 'flat' | 'fixed-fraction'
   flatWagerCents: number
   wagerFraction: number
+  wagerIncrement?: 2 | 10
   sessionRounds: number
   simulationPaths: number
   targetMultiplier: number
@@ -164,7 +165,7 @@ export function analyzeBankrollRisk(request: BankrollRiskRequest): BankrollRiskR
 
   const paths = simulatePaths(request)
   const sessionLosses = paths.filter((path) => path.finalBankroll < request.startingBankrollCents).length
-  const targetReached = paths.filter((path) => path.finalBankroll >= request.startingBankrollCents * request.targetMultiplier).length
+  const targetReached = paths.filter((path) => path.bankrollByRound.some(value => value >= request.startingBankrollCents * request.targetMultiplier)).length
   const ruined = paths.filter((path) => path.ruined).length
   const averageMaximumDrawdown = average(paths.map((path) => path.maximumDrawdown))
   const finalProfits = paths.map((path) => path.bankrollByRound.at(-1)! - request.startingBankrollCents)
@@ -232,6 +233,7 @@ function simulatePaths(request: BankrollRiskRequest): SimulatedPath[] {
     (outcome) => outcome.netProfitCents / outcome.openingWagerCents,
   )
   const paths: SimulatedPath[] = []
+  const step=request.wagerIncrement??1
 
   for (let pathIndex = 0; pathIndex < request.simulationPaths; pathIndex += 1) {
     let bankroll = request.startingBankrollCents
@@ -246,14 +248,14 @@ function simulatePaths(request: BankrollRiskRequest): SimulatedPath[] {
         ? request.flatWagerCents
         : Math.min(
           request.maximumWagerCents,
-          Math.max(request.minimumWagerCents, Math.floor(bankroll * request.wagerFraction)),
+          Math.max(request.minimumWagerCents, Math.floor(bankroll * request.wagerFraction/step)*step),
         )
       if (wager > bankroll) {
         ruined = true
         break
       }
       const outcome = outcomes[Math.floor(random() * outcomes.length)]
-      const nextBankroll = bankroll + wager * outcome
+      const nextBankroll = bankroll + Math.round(wager * outcome)
       bankroll = Math.max(0, nextBankroll)
       bankrollByRound.push(bankroll)
       peak = Math.max(peak, bankroll)

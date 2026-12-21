@@ -198,3 +198,14 @@ describe('bankroll management and empirical risk', () => {
     expect(result.metrics.expectedReturnPerUnitWagered).toBeCloseTo(0)
   })
 })
+
+it('counts reaching a target even if the bankroll then declines',()=>{
+  const result=analyzeBankrollRisk(request({
+    startingBankrollCents:2000, flatWagerCents:1000, wagerSizingMethod:'flat',
+    sessionRounds:2, targetMultiplier:1.5, simulationPaths:4000,
+    observedRoundOutcomes:positiveSample.map((o,i)=>({...o,netProfitCents:i%2?1000:-1000}))
+  }))
+  // The target is reached iff the first bet wins. Only two wins end above it.
+  expect(result.metrics?.probabilityOfReachingTarget).toBeGreaterThan(.45)
+  expect(result.metrics?.probabilityOfReachingTarget).toBeLessThan(.55)
+})

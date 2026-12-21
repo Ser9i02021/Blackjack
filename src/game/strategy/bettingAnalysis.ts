@@ -1,3 +1,4 @@
+import type { BetContext } from './betContext'
 export type BettingPolicy =
   | 'flat'
   | 'fixed-fraction'
@@ -17,6 +18,9 @@ export interface BettingRequest {
   minimumWagerCents: number
   maximumWagerCents: number
   fixedBankrollFraction: number
+  context?: BetContext | null
+  // Two cents allow a half wager. Ten also keep a 6:5 natural integral.
+  increment?: 2 | 10
 }
 
 export interface BettingRecommendation {
@@ -41,7 +45,8 @@ const unavailablePolicyExplanations: Record<Exclude<BettingPolicy, SupportedBett
 export function calculateBetRecommendation(request: BettingRequest): BettingRecommendation {
   validateRequest(request)
 
-  if (request.policy !== 'flat' && request.policy !== 'fixed-fraction') {
+  const ramp=request.policy==='count-ramp' && request.context?.payout==='3:2'
+  if (request.policy !== 'flat' && request.policy !== 'fixed-fraction' && !ramp) {
     return {
       policy: request.policy,
       status: 'unavailable',
@@ -53,14 +58,16 @@ export function calculateBetRecommendation(request: BettingRequest): BettingReco
     }
   }
 
-  const maximumAffordableWager = Math.min(request.maximumWagerCents, request.bankrollCents)
+  const step=request.increment??2
+  const minimum=Math.max(step,Math.ceil(request.minimumWagerCents/step)*step)
+  const maximumAffordableWager=Math.floor(Math.min(request.maximumWagerCents,request.bankrollCents)/step)*step
   const constraints = [
     `Configured minimum: ${request.minimumWagerCents} cents.`,
     `Configured maximum: ${request.maximumWagerCents} cents.`,
     `Available bankroll: ${request.bankrollCents} cents.`,
   ]
 
-  if (maximumAffordableWager < request.minimumWagerCents) {
+  if (maximumAffordableWager < minimum) {
     return {
       policy: request.policy,
       status: 'no-legal-wager',
@@ -68,17 +75,18 @@ export function calculateBetRecommendation(request: BettingRequest): BettingReco
       estimatedPlayerAdvantage: null,
       estimatedHouseAdvantage: null,
       constraints,
-      explanation: 'The available bankroll is below the configured minimum wager.',
+      explanation: 'No legal wager fits the balance, minimum and chip increment.',
     }
   }
 
-  const rawWager = request.policy === 'flat'
+  const units=ramp?Math.min(4,Math.max(1,request.context!.tc)):1
+  const rawWager=ramp?units*minimum:request.policy==='flat'
     ? request.baseWagerCents
-    : Math.floor(request.bankrollCents * request.fixedBankrollFraction)
-  const suggestedWagerCents = Math.min(
-    maximumAffordableWager,
-    Math.max(request.minimumWagerCents, rawWager),
-  )
+    : Math.floor(request.bankrollCents*request.fixedBankrollFraction)
+  // Reserve four doubles and three splits plus insurance when raising.
+  // Never raise beyond the minimum if even the minimum lacks that reserve.
+  const cap=ramp?Math.min(maximumAffordableWager,Math.max(minimum,Math.floor(request.bankrollCents/8.5/step)*step)):maximumAffordableWager
+  const suggestedWagerCents=Math.min(cap,Math.max(minimum,Math.floor(rawWager/step)*step))
 
   return {
     policy: request.policy,
@@ -87,7 +95,9 @@ export function calculateBetRecommendation(request: BettingRequest): BettingReco
     estimatedPlayerAdvantage: null,
     estimatedHouseAdvantage: null,
     constraints,
-    explanation: request.policy === 'flat'
+    explanation: ramp
+      ? (request.context!.fresh?'New shoe. ':'')+'Pre-deal Hi-Lo '+request.context!.tc+' sets '+units+' × the minimum. '+(suggestedWagerCents<rawWager?'The table limit or reserve caps this bet. ':'')+'Raises leave room for four doubled hands and insurance.'
+      : request.policy === 'flat'
       ? 'Flat betting uses the selected base wager and does not increase after losses.'
       : `Fixed-fraction betting uses ${(request.fixedBankrollFraction * 100).toFixed(2)}% of the current simulated bankroll, then applies the configured wager and bankroll limits. It does not use recent wins or losses.`,
   }
@@ -101,9 +111,10 @@ function validateRequest(request: BettingRequest): void {
     request.maximumWagerCents,
   ]
 
-  if (amounts.some((amount) => !Number.isFinite(amount) || amount < 0)) {
-    throw new RangeError('Bankroll and wager amounts must be finite, non-negative cents.')
+  if (amounts.some((amount) => !Number.isSafeInteger(amount) || amount < 0)) {
+    throw new RangeError('Bankroll and wager amounts must be non-negative whole cents.')
   }
+  if(request.increment!==undefined && ![2,10].includes(request.increment))throw new RangeError('Invalid chip increment.')
   if (request.minimumWagerCents > request.maximumWagerCents) {
     throw new RangeError('The minimum wager cannot exceed the maximum wager.')
   }

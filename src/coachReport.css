@@ -1,0 +1,19 @@
+.cr-picker{display:grid;grid-template-columns:1.4fr 1fr auto;gap:14px;align-items:end}
+.cr .cr-range{width:100%;display:grid;grid-template-columns:114px 1fr;align-items:center;text-align:left;padding:0 9px;border:none;font-size:13px}
+.cr .cr-range:hover,.cr .cr-on{background:#e2efe6}
+.cr .cr-track{position:relative;height:34px;background:linear-gradient(to right,transparent calc(50% - 1px),#8a9e90 calc(50% - 1px),#8a9e90 50%,transparent 50%)}
+.cr .cr-track i{display:block;position:absolute;top:15px;height:4px;background:#1d7056;border-radius:2px}
+.cr .cr-track i:after{content:'';position:absolute;left:50%;transform:translateX(-50%);top:-4px;width:12px;height:12px;background:#154939;border-radius:50%}
+.cr-axis,.cr-legend{display:flex;justify-content:space-between;gap:6px;color:#597069;font-size:12px;margin:18px 9px 3px 123px}
+.cr-axis b{position:absolute;left:50%;transform:translateX(-50%)}
+.cr-axis{position:relative}
+.cr-legend{margin:18px 0 8px;font-size:14px;color:#865913;flex-wrap:wrap}
+.cr-legend b:last-child{color:#12614c}
+.cr-trace .sl-scroll{max-height:290px}
+.cr-trace thead{position:sticky;top:0;background:#fffefa;z-index:1}
+.cr .sl-block p{font-size:14px}
+.cr .sl-scroll tr:first-child,.cr-trace tbody tr{cursor:default}
+.cr-trace table{min-width:650px}
+.cr-trace svg{min-height:80px}
+@media(max-width:900px){.cr-picker{grid-template-columns:1fr 1fr}.cr-picker button{grid-column:1/-1}}
+@media(max-width:580px){.cr-picker{grid-template-columns:1fr;gap:8px}.cr h1{font-size:29px}.cr .sl-block p{font-size:13px}.cr .cr-range{grid-template-columns:100px 1fr}.cr-axis{margin-left:109px}}

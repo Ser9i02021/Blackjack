@@ -159,22 +159,24 @@ function build(q: DepthQuery) {
 // surrender). Only the displayed EVs are converted to floating point.
 export function scoreDepth(q:DepthQuery) {
   const n=q.left+1
-  if(!Number.isInteger(q.running)||!Number.isInteger(n)||n<24||n>52*q.decks-3||!q.choices.length)return null
-  const history=historyCounter(q,[q.a,q.b,q.up])
   const insurance=q.choices.includes('insure')
+  if(!Number.isInteger(q.running)||!Number.isInteger(n)||n<(insurance?1:24)||n>52*q.decks-3||!q.choices.length)return null
+  if(insurance&&(q.up!==1||q.choices.some(x=>x!=='insure'&&x!=='decline-insurance')))return null
+  // Insurance observes just the unknown hole. No dealer continuation is needed.
+  const history=historyCounter(q,[q.a,q.b,q.up],insurance?1:24)
   const ten=16*q.decks-[q.a,q.b,q.up].filter(x=>x===10).length
   const aces=4*q.decks-[q.a,q.b,q.up].filter(x=>x===1).length
   const forbidden=insurance ? 0 : q.up===1 ? ten : q.up===10 ? aces : 0
   const mass=history(0,0,0)-BigInt(forbidden)*history(1,0,0)
   if(mass<=0n)return null
-  const paths=build(q)
+  const paths=insurance?null:build(q)
   const rows=q.choices.map(action=>{
     let weight=0n
     if(action==='surrender')weight=-mass
     else if(action==='insure')weight=3n*BigInt(ten)*history(1,0,0)-mass
-    else for(const t of paths.get(action)!.values())weight+=2n*t.weight*history(t.high,t.middle,t.low)
+    else if(paths)for(const t of paths.get(action)!.values())weight+=2n*t.weight*history(t.high,t.middle,t.low)
     return {action, weight, ev:Number(weight)/Number(2n*mass)}
   })
-  rows.sort((a,b)=>a.weight>b.weight?-1:a.weight<b.weight?1:0)
+  rows.sort((a,b)=>a.weight>b.weight?-1:a.weight<b.weight?1:Number(a.action==='insure')-Number(b.action==='insure'))
   return { mass, rows }
 }

@@ -99,12 +99,12 @@ export function prepareDepth(state: PublicGameState, count: CountingResult, hand
   const opening = !split && hand.cards.length===2
   if (!state.hands[active] || hand.cards.length!==state.hands[active].cards.length ||
       !!hand.fromSplit!==split || hand.betCents<=0 || !legal.length ||
-      count.system !== 'hilo' || count.trueCount === null || count.observedCards !== 52*decks-left-1 ||
+      count.system !== 'hilo' || (!insurance && count.trueCount === null) || count.observedCards !== 52*decks-left-1 ||
       state.dealerCardsVisible.length !== 1) return null
   const cards = state.hands.map(h=>h.cards.map(c=>rank(c.faceUp ? c.rank : null)))
   const up = rank(state.dealerUpcard?.rank)
   if (!up || cards.some(row=>row.length<2 || row.includes(0)) ||
-      left+cards.flat().length-2<23 || (insurance && (!opening || up!==1 || !legal.includes('insure')))) return null
+      (!insurance && left+cards.flat().length-2<23) || (insurance && (!state.rules.insurance || !opening || up!==1 || !legal.includes('insure')))) return null
   if (split && (![5,6].includes(up) || cards.some(row=>row[0]!==10) ||
       state.hands.slice(active).some(h=>h.betCents!==hand.betCents))) return null
   const [a,b] = cards[active]
@@ -119,7 +119,7 @@ export function prepareDepth(state: PublicGameState, count: CountingResult, hand
     rules:state.rules, left, running:count.runningCount, up, active, cards,
     spare:Math.floor(state.bankrollCents/hand.betCents), choices:Array.from(new Set(legal)),
   }
-  const reference = index && decks===6 && !hitSoft17 && legal.includes(index.deviationAction) &&
+  const reference = index && count.trueCount!==null && decks===6 && !hitSoft17 && legal.includes(index.deviationAction) &&
     legal.includes(index.baseAction) && !(key==='hard-16' && legal.includes('surrender'))
       ? countMeetsDeviationThreshold(count.trueCount,index) ? index.deviationAction : index.baseAction
       : null
@@ -132,12 +132,15 @@ export function solveDepth(input: DepthInput) {
   const {rules,cards,active,left,running,up,choices}=query
   const [a,b]=cards[active]
   const old = opening ? scoreDepth({a,b,up,left,running,choices,decks:rules.deckCount,hitSoft17:rules.hitSoft17}) : null
-  const recursive = insurance ? null : optimizeCount(query)
+  const recursive = insurance ? null : optimizeCount(query,undefined,true)
   const result = insurance ? old : recursive
   if (!result) return null
   return {
     rows:result.rows, reference,index,insurance,family,opening,
     limited:recursive?.limited??false, branches:recursive?.branches??[],
+    joint:cards.length>1||choices.includes('split'),cached:recursive?.cached??false,
+    samePairWaiting:cards.slice(active+1).some(c=>c.length===2&&c.every(x=>x===10)),
+    slots:rules.maxSplitHands-cards.length,spare:query.spare,
     previous:old?.rows[0],hands:cards.length-active,split:cards.length>1,
   }
 }
@@ -156,7 +159,7 @@ export function withDepth(basic: StrategyRecommendation, advice: NonNullable<Ret
     ? advice.branches.find(b=>b.total<21 && b.move!==(b.total<standAt?'Hit':'Stand'))
     : undefined
   const reason = {
-    split:'Two hands starting with ten can both benefit from a weak dealer upcard.',
+    split:'The dealer must draw against both hands. At this count the chance of drawing high cards makes the extra wager worthwhile.',
     stand:'Standing avoids busting and leaves the dealer to draw.',
     hit:illustration
       ? 'If you draw '+(illustration.rank===1?'an ace':'a '+illustration.rank)+', '+illustration.move.toLowerCase()+' on '+illustration.total+' at a true count of '+(52*illustration.running/illustration.left).toFixed(2)+'. Basic strategy would '+(illustration.move==='Stand'?'hit':'stand')+' here.'
@@ -167,7 +170,9 @@ export function withDepth(basic: StrategyRecommendation, advice: NonNullable<Ret
   }
   return {
     ...basic, action:best.action, legalAlternatives:advice.rows.slice(1).map(row=>row.action),
-    concise: (margin>0 ? 'The lead over '+other.action+' is '+(margin<0.000005?'under 0.001%':(margin*100).toFixed(3)+'%')+' of your opening wager. ' : 'The leading moves are tied. ')+reason[best.action],
+    concise: other && best.weight===other.weight && best.action==='stand' && other.action==='split' && advice.slots===1 && advice.samePairWaiting
+      ? 'Standing and splitting tie here. You can use the last split on either identical pair of tens.'
+      : (margin>0 ? 'The lead over '+other.action+' is '+(margin<0.000005?'under 0.001%':(margin*100).toFixed(3)+'%')+' of your opening wager. ' : 'The leading moves are tied. ')+reason[best.action],
     detailed:'Each possible draw changes the count, remaining cards and legal moves. The coach evaluates the next decision separately for every draw, then weights the results by probability. The hole card stays unknown after the dealer rules out blackjack. A negative value means an average loss.',
     source:'Choose Composition to use individual exposed ranks. Hi-Lo uses the count of previous rounds and all visible cards in this round.',
   }

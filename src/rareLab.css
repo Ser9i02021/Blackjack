@@ -1,0 +1,56 @@
+.rare-nav,.rare-buttons,.rare-controls,.rare-ranks{display:flex;gap:9px;flex-wrap:wrap}
+.rare .rare-nav{margin-bottom:16px}
+.rare a{display:inline-block;color:#14513d;font-weight:700;border:1px solid #c6d2c8;border-radius:8px;padding:9px 15px;text-decoration:none}
+.rare a:hover{box-shadow:inset 0 0 0 1px #bc9c5e}
+.rare button[aria-pressed=true]{background:#185641;color:white;border-color:#185641}
+.rare-hero{display:grid;grid-template-columns:1.15fr 1fr;background:#164c3a;color:white;align-items:center;padding:23px 28px;border-radius:16px;gap:16px}
+.rare-hero h2{font-size:30px;max-width:470px;margin-top:7px}
+.rare-hero small,.rare-answer small{letter-spacing:1.45px;font-size:11px;font-weight:700}
+.rare .rare-hero small{color:#f8dea9}
+.rare .rare-hero p{font-size:15px;color:#e1eee6;max-width:540px}
+.rare-hero a{background:#f4d99e;margin-top:15px;border:0;color:#143e31}
+.rare-table{display:grid;grid-template-columns:1fr 1fr;border:1px solid #b9dbbb52;border-radius:20px 20px 70px 70px;padding:13px 20px 23px;gap:12px;text-align:center;background:radial-gradient(#266c52,#124833)}
+.rare-table>div:first-child{grid-column:1/-1}
+.rare-table em{font:600 13px 'DM Sans',sans-serif;color:#eeeddc}
+.rare-cards{display:flex;gap:5px;justify-content:center;margin-top:5px}
+.rare-cards b{background:#fffdf3;color:#153b32;font:700 22px/1 'Space Grotesk',sans-serif;letter-spacing:-1.4px;border-radius:7px;width:54px;display:grid;place-items:center;height:68px;box-shadow:0 4px 6px #001c163d}
+.rare-cards .rare-red{color:#b33b38}
+.rare-note{background:#ffefd2;border-radius:10px;color:#554328;padding:13px 18px;margin:14px 0 0;line-height:1.5}
+.rare .rare-buttons,.rare-ranks{margin-top:13px}
+.rare-ranks{display:grid;grid-template-columns:repeat(10,1fr);gap:4px}
+.rare .rare-ranks button{padding:7px 0}
+.rare .sl-block>p{font-size:14px}
+.rare .sl-scroll table{min-width:465px}
+.rare .sl-scroll tbody tr{cursor:default}
+.rare .sl-scroll td:first-child,.rare .sl-scroll th:first-child{position:static}
+.rare-answer{background:#e5eee6;border-radius:10px;padding:15px 18px;margin-top:18px;display:grid;gap:3px}
+.rare-answer strong{font:700 23px 'Space Grotesk',sans-serif;letter-spacing:-.03em}
+.rare-controls{display:grid;grid-template-columns:repeat(4,1fr);margin-bottom:15px}
+.rare .rare-bar{border:0;display:grid;grid-template-columns:34px 1fr 77px;gap:8px;align-items:center;text-align:right;width:100%;padding:7px;font-size:13px}
+.rare .rare-bar[aria-pressed=true]{background:#ede6d4;color:#163c31}
+.rare .rare-bar span{position:relative;background:linear-gradient(to right,#0000 calc(50% - 1px),#728578 calc(50% - 1px),#728578 50%,#0000 50%);height:19px}
+.rare .rare-bar i{position:absolute;height:10px;top:4px;border-radius:3px}
+@media(max-width:840px){
+  .rare-hero{grid-template-columns:1fr;padding:19px}
+  .rare-table{grid-template-columns:repeat(3,1fr);gap:5px;padding:10px 6px 17px;border-radius:14px}
+  .rare-table>div:first-child{grid-column:auto}
+  .rare-cards b{font-size:18px;width:41px;height:55px}
+  .rare-controls,.rare-nav{display:grid;grid-template-columns:1fr 1fr}
+  .rare .rare-nav button{font-size:13px;padding:9px 3px}
+  .rare-hero h2{font-size:25px}
+}
+@media(max-width:415px){
+  .rare-cards b{font-size:16px;width:33px;height:48px}
+  .rare-table em{font-size:11px}
+  .rare .rare-nav button{font-size:12px}
+  .rare .sl-wrap{width:94%}
+  .rare-hero{padding:14px}
+}
+.sl.rare .rare-hero h2{font-size:clamp(23px,2.4vw,31px);margin-top:7px;max-width:460px}
+.sl.rare .sl-plots .sl-scroll table{min-width:0}
+@media(max-width:530px){
+  .sl.rare .sl-plots th,.sl.rare .sl-plots td{padding:8px 3px;white-space:normal;font-size:12px}
+  .sl.rare .sl-plots td:nth-child(2),.sl.rare .sl-plots td:nth-child(3){white-space:nowrap}
+  .sl.rare .rare-cases table{min-width:0;table-layout:fixed}
+  .sl.rare .rare-cases th,.sl.rare .rare-cases td{white-space:normal;font-size:12px}
+}
