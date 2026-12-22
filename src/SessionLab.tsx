@@ -1,3 +1,4 @@
+import { BackReport } from './BackReport'
 import { RareLab } from './RareLab'
 import { CoachReport } from './CoachReport'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
@@ -29,11 +30,11 @@ function download({config, results}:Trial) {
   setTimeout(()=>URL.revokeObjectURL(a.href),1000)
 }
 
-export function SessionLauncher(){
+export function SessionLauncher({pause}:{pause?:()=>void}){
   const dialog = useRef<HTMLDialogElement>(null)
   const [open,setOpen] = useState(false)
   return <>
-    <button className="sl-launch" onClick={()=>{setOpen(true);dialog.current?.showModal()}}>Session lab ↗</button>
+    <button className="sl-launch" onClick={()=>{pause?.();setOpen(true);dialog.current?.showModal()}}>Session lab ↗</button>
     <dialog className="sl-dialog" ref={dialog} aria-label="Session lab" onClose={()=>setOpen(false)}>
       {open && <SessionLab onClose={()=>dialog.current?.close()}/>}
     </dialog>
@@ -93,6 +94,7 @@ function Configure({initial,done,close}:{initial:SessionConfig;done:(v:Trial)=>v
 }
 
 export function SessionLab({onClose}:{onClose?:()=>void}){
+  const [back,setBack]=useState(document.documentElement.hasAttribute('data-back-lab'))
   const [rare,setRare]=useState(document.documentElement.hasAttribute('data-rare-lab'))
   const [report,setReport]=useState(document.documentElement.hasAttribute('data-coach-report'))
   const [trial,setTrial]=useState(studies[0])
@@ -108,12 +110,13 @@ export function SessionLab({onClose}:{onClose?:()=>void}){
     setAt(t.checkpoints.length-1)
     setCustom(false)
   }
+  if(back)return <BackReport back={()=>setBack(false)} close={onClose}/>
   if(rare)return <RareLab back={()=>setRare(false)} close={onClose}/>
   if(report)return <CoachReport back={()=>setReport(false)} close={onClose}/>
   return <div className="sl">
     <header><div className="sl-wrap sl-line">
       <div><small>HOUSE 21　 /　 PHASE 06</small><h1>Session lab</h1></div>
-      <div className="sl-line"><button disabled={custom} onClick={()=>setReport(true)}>Coach comparison</button><button onClick={()=>download(trial)}>Export CSV ↓</button><button disabled={custom} onClick={()=>setRare(true)}>Rare events</button>
+      <div className="sl-line"><button disabled={custom} onClick={()=>setBack(true)}>Back-counting</button><button disabled={custom} onClick={()=>setReport(true)}>Coach comparison</button><button onClick={()=>download(trial)}>Export CSV ↓</button><button disabled={custom} onClick={()=>setRare(true)}>Rare events</button>
       {onClose&&<button onClick={onClose}>Back to table ×</button>}</div>
     </div></header>
     <div className="sl-wrap">

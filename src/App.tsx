@@ -1,3 +1,6 @@
+import { WatchPanel } from './WatchPanel'
+import { guestRound, watchCount } from './game/watch'
+import { WagerCoach } from './WagerCoach'
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import {
   ArrowUp,
@@ -68,7 +71,7 @@ import './App.css'
 import { SessionLauncher, SessionLab } from './SessionLab'
 import { PracticeMenu, type PracticeSession } from './PracticeMenu'
 import { createPracticeRound, deviationExamples, compositionExamples, countExamples, presets, validateDeal, type PracticeDeal } from './game/practice'
-import { standardShoe, validShoe, type ShoeRules } from './game/shoe'
+import { shuffleAt, standardShoe, validShoe, type ShoeRules } from './game/shoe'
 import { standardRules, validRules } from './game/casinoRules'
 import { TableRules } from './TableRules'
 import { ShoePanel } from './ShoePanel'
@@ -124,11 +127,11 @@ function PlayingCard({ card, index }: { card: CardView; index: number }) {
   )
 }
 
-function HandCards({ hand }: { hand: HandView }) {
+function HandCards({ hand, guest }: { hand: HandView, guest?: boolean }) {
   return (
     <div className={`player-hand ${hand.isFocused ? 'is-focused' : ''}`}>
       <div className="hand-meta">
-        <span className="hand-name">{hand.isFocused ? 'YOUR HAND' : 'SPLIT HAND'}</span>
+        <span className="hand-name">{guest ? 'GUEST HAND' : hand.isFocused ? 'YOUR HAND' : 'SPLIT HAND'}</span>
         <span className="hand-wager">{formatMoney(hand.betCents)}</span>
       </div>
       <div className="card-row">
@@ -151,7 +154,7 @@ function HandCards({ hand }: { hand: HandView }) {
   )
 }
 
-function resultText(hands: HandView[]) {
+function resultText(hands: HandView[], guest = false) {
   if (hands[0]?.surrendered) return 'SURRENDERED'
   if (hands.some((hand) => hand.blackjack && hand.winner === 'player')) return 'BLACKJACK'
   const wins = hands.filter((hand) => hand.winner === 'player').length
@@ -159,7 +162,7 @@ function resultText(hands: HandView[]) {
   const pushes = hands.filter((hand) => hand.winner === 'push').length
 
   if (wins && losses) return `${wins} WIN · ${losses} LOSS`
-  if (wins) return 'YOU WIN'
+  if (wins) return guest ? 'GUEST WINS' : 'YOU WIN'
   if (losses) return 'DEALER WINS'
   if (pushes) return 'PUSH'
   return 'ROUND COMPLETE'
@@ -367,6 +370,9 @@ function Table({ practice, preferences, initial }: {
     insuranceWagerCents: number
   } | null>(null)
   const [roundNumber, setRoundNumber] = useState(practice ? 1 : 0)
+  const [watched,setWatched]=useState(0)
+  const [guest,setGuest]=useState('')
+  const [watching,setWatching]=useState(false)
   const [insuranceTaken, setInsuranceTaken] = useState(false)
   const [notice, setNotice] = useState('')
   const [trainingLoad] = useState(() => readTrainingProgress(preferences))
@@ -429,6 +435,8 @@ function Table({ practice, preferences, initial }: {
     [observationState, effectiveSystem],
   )
 
+  const watchLedger=useMemo(()=>effectiveSystem==='hilo'?countState:calculateCount(observationState,'hilo'),
+    [effectiveSystem,countState,observationState])
   const rules = shoe.casino ?? standardRules
   const chipStep=rules.blackjackPayout==='6:5'?10:2
   const hasBetPanel=depthMode||strategyMode==='card-counting'||strategyMode==='mathematical-analysis'
@@ -451,8 +459,14 @@ function Table({ practice, preferences, initial }: {
     fixedBankrollPercent,
     table.balanceCents,
   ])
-  const currentBetCents = bettingRecommendation.suggestedWagerCents ?? 0
-  const canAffordBet = bettingRecommendation.status === 'recommended'
+  const [oneTime,setOneTime] = useState<number|null>(null)
+  const [preview,setPreview] = useState(false)
+  const prior = useMemo(() => {
+    const ledger = observePublicCards(createShoeObservationState(capacity,capacity),history,capacity-history.length)
+    return { observedCards:ledger.observations.length, exposedFrequencies:ledger.exposedFrequencies }
+  },[capacity,history])
+  const currentBetCents = oneTime ?? bettingRecommendation.suggestedWagerCents ?? 0
+  const canAffordBet = oneTime!==null || bettingRecommendation.status === 'recommended'
   const activeBetCents = table.hands[0]?.betCents ?? currentBetCents
   const projectedWagerFraction=fixedBankrollPercent/100
   const riskRuinThresholdCents = Math.max(
@@ -497,9 +511,9 @@ function Table({ practice, preferences, initial }: {
     : null
   const depthInput = useMemo(() => {
     const hand = publicState.hands[publicState.focusedHandIndex] ?? publicState.hands[0]
-    if (!coachEnabled || !depthMode || !showCount || !hand) return null
+    if (bettingOpen || !coachEnabled || !depthMode || !showCount || !hand) return null
     return prepareDepth(publicState, countState, hand, actions.map(move => move === 'declineInsurance' ? 'decline-insurance' : move))
-  }, [coachEnabled, depthMode, showCount, publicState, countState, actions])
+  }, [bettingOpen, coachEnabled, depthMode, showCount, publicState, countState, actions])
   const depth = useDepth(depthInput)
   const depthPending = depthInput && depth===undefined
   const exactInsuranceVisible = strategyMode==='composition' || strategyMode==='mathematical-analysis' || (strategyMode==='card-counting'&&showCount)
@@ -611,7 +625,18 @@ function Table({ practice, preferences, initial }: {
     setRevision((value) => value + 1)
   }
 
+  function observeRound(){
+    if(practice||!bettingOpen||pendingRound.current||comparisonRunning)return
+    setNotice('')
+    setInsuranceTaken(false)
+    setOneTime(null)
+    setGuest(guestRound(game,minimumBetDollars*100))
+    setWatched(value=>value+1)
+    refresh()
+  }
+
   function dealNextHand() {
+    setWatching(false)
     if (!canAffordBet) {
       setNotice(bettingRecommendation.explanation)
       return
@@ -619,6 +644,8 @@ function Table({ practice, preferences, initial }: {
 
     setNotice('')
     setInsuranceTaken(false)
+    setOneTime(null)
+    setGuest('')
     setRoundNumber((value) => value + 1)
     pendingRound.current = {
       startingBankrollCents: table.balanceCents,
@@ -686,11 +713,13 @@ function Table({ practice, preferences, initial }: {
   }
 
   function adjustBet(amount: number) {
+    setOneTime(null)
     setBetDollars((value) => Math.min(maximumBetDollars, Math.max(minimumBetDollars, value + amount)))
     setNotice('')
   }
 
   function changeMinimumBet(value: string) {
+    setOneTime(null)
     const parsed = Math.round(Number(value))
     if (!Number.isFinite(parsed)) return
     const nextMinimum = Math.min(maximumBetDollars, Math.max(10, Math.min(500, parsed)))
@@ -699,6 +728,7 @@ function Table({ practice, preferences, initial }: {
   }
 
   function changeMaximumBet(value: string) {
+    setOneTime(null)
     const parsed = Math.round(Number(value))
     if (!Number.isFinite(parsed)) return
     const nextMaximum = Math.max(minimumBetDollars, Math.min(500, Math.max(10, parsed)))
@@ -707,6 +737,7 @@ function Table({ practice, preferences, initial }: {
   }
 
   function setMode(mode: StrategyMode) {
+    setOneTime(null)
     if (bettingPolicy==='count-ramp') setBettingPolicy('flat')
     setStrategyMode(mode)
     preferences.setItem('blackjack-strategy-mode', mode)
@@ -716,17 +747,20 @@ function Table({ practice, preferences, initial }: {
   }
 
   function toggleCount(){
+    setOneTime(null)
     if(bettingPolicy==='count-ramp')setBettingPolicy('flat')
     setShowCount(value=>!value)
   }
 
   function setCoach(enabled: boolean) {
+    setOneTime(null)
     if(!enabled&&bettingPolicy==='count-ramp')setBettingPolicy('flat')
     setCoachEnabled(enabled)
     preferences.setItem('blackjack-coach-enabled', String(enabled))
   }
 
   function setCountingSystem(system: CountingSystemId) {
+    setOneTime(null)
     setCountingSystemState(system)
     preferences.setItem('blackjack-counting-system', system)
   }
@@ -739,8 +773,13 @@ function Table({ practice, preferences, initial }: {
       practice.load(deal, next)
     } else {
       if (!bettingOpen || comparisonRunning) return 'Finish the hand or comparison first.'
+      setOneTime(null)
       const total = next.deckCount * 52
       if(bettingPolicy==='count-ramp')setBettingPolicy('flat')
+      setWatching(false)
+      setGuest('')
+      setWatched(0)
+      setRoundNumber(0)
       setMachine({ game: createGame(table.balanceCents, next), history: [], shoe: next })
       setObservationState((state) => resetShoeObservation(state, total, total))
       setCompositionTableResult(null)
@@ -755,7 +794,7 @@ function Table({ practice, preferences, initial }: {
   }
 
   const countVisible = showCount && coachEnabled && strategyMode !== 'exam' && strategyMode !== 'classic'
-  const locked = !practice && (!bettingOpen || comparisonRunning)
+  const locked = !practice && (!bettingOpen || comparisonRunning || watching)
   const shoePanel = <>
     <ShoePanel shoe={shoe} stats={shoePenetration} count={countState} hidden={!countVisible}
     onToggle={coachEnabled && strategyMode !== 'classic' && strategyMode !== 'exam' ? toggleCount : undefined}
@@ -815,7 +854,7 @@ function Table({ practice, preferences, initial }: {
             )}
             {!practice && <div className="round-stamp">
               <span>ROUND</span>
-              <strong>{String(Math.max(roundNumber, 1)).padStart(2, '0')}</strong>
+              <strong>{String(Math.max(roundNumber+watched, 1)).padStart(2, '0')}</strong>
             </div>}
           </div>
 
@@ -845,24 +884,25 @@ function Table({ practice, preferences, initial }: {
               <span />
             </div>
 
-            <section className="player-zone" aria-label="Your hand">
+            <section className="player-zone" aria-label={guest?"Guest hand":"Your hand"}>
               <div className="zone-heading player-zone-heading">
-                <span>PLAYER</span>
+                <span>{guest?'GUEST PLAYER':'PLAYER'}</span>
                 <span className="zone-total">
                   {table.hands.length ? table.hands[table.focusedHandIndex]?.total : '—'}
                 </span>
               </div>
               <div className={`player-hands ${table.hands.length > 1 ? 'has-splits' : ''}`}>
-                {table.hands.map((hand) => <HandCards key={hand.id} hand={hand} />)}
+                {table.hands.map((hand) => <HandCards key={hand.id} hand={hand} guest={!!guest} />)}
                 {table.hands.length === 0 && <span className="empty-hand">PLACE YOUR WAGER</span>}
               </div>
             </section>
 
             {table.stage === 'settled' && (
-              <div className="round-result" role="status">
-                <span className="result-spark">✦</span>
-                <strong>{resultText(table.hands)}</strong>
-                {table.hands[0]?.surrendered && <small>{formatMoney(activeBetCents / 2)} RETURNED</small>}
+              <div className="round-result bc-result" role="status">
+                {!guest && <span className="result-spark">✦</span>}
+                <strong>{resultText(table.hands, !!guest)}</strong>
+                {guest && <small>YOU SAT OUT · $0.00</small>}
+                {!guest && table.hands[0]?.surrendered && <small>{formatMoney(activeBetCents / 2)} RETURNED</small>}
                 {insuranceTaken && (
                   <small>{table.dealerBlackjack ? 'INSURANCE PAID' : 'INSURANCE LOST'}</small>
                 )}
@@ -881,13 +921,13 @@ function Table({ practice, preferences, initial }: {
             ) : bettingOpen ? (
               <>
                 <div className="wager-control">
-                  <span className="eyebrow">YOUR WAGER</span>
+                  <span className="eyebrow">{oneTime===null?'YOUR WAGER':'ONE-TIME WAGER'}</span>
                   <div className="wager-stepper">
-                    <button type="button" className="icon-button" onClick={() => adjustBet(-5)} disabled={activeBettingPolicy !== 'flat' || betDollars <= minimumBetDollars} aria-label="Decrease wager">
+                    <button type="button" className="icon-button" onClick={() => adjustBet(-5)} disabled={oneTime!==null || activeBettingPolicy !== 'flat' || betDollars <= minimumBetDollars} aria-label="Decrease wager">
                       <Minus size={16} />
                     </button>
                     <strong>{formatMoney(currentBetCents)}</strong>
-                    <button type="button" className="icon-button" onClick={() => adjustBet(5)} disabled={activeBettingPolicy !== 'flat' || betDollars >= maximumBetDollars} aria-label="Increase wager">
+                    <button type="button" className="icon-button" onClick={() => adjustBet(5)} disabled={oneTime!==null || activeBettingPolicy !== 'flat' || betDollars >= maximumBetDollars} aria-label="Increase wager">
                       <Plus size={16} />
                     </button>
                   </div>
@@ -896,8 +936,8 @@ function Table({ practice, preferences, initial }: {
                 <div className="move-area">
                   {table.stage === 'settled' && (
                     <div className="previous-result">
-                      <span className="eyebrow">LAST HAND</span>
-                      <strong>{resultText(table.hands)}</strong>
+                      <span className="eyebrow">{guest?'GUEST RESULT':'LAST HAND'}</span>
+                      <strong>{resultText(table.hands, !!guest)}</strong>
                     </div>
                   )}
                   {notice && <span className="notice-text" role="alert">{notice}</span>}
@@ -963,6 +1003,10 @@ function Table({ practice, preferences, initial }: {
               </>
             )}
           </div>
+          {!practice && bettingOpen && <WatchPanel
+            count={countVisible?watchCount(shoe,table.cardsRemaining,watchLedger):null}
+            cut={capacity-table.cardsRemaining>=shuffleAt(shoe)} rounds={watched} last={guest} next={observeRound}
+            running={watching} setRunning={setWatching} locked={comparisonRunning} />}
         </section>
 
         <aside className="session-rail" aria-label="Strategy Coach">
@@ -979,7 +1023,7 @@ function Table({ practice, preferences, initial }: {
             </label>
           </div>
 
-          {!practice && <SessionLauncher />}
+          {!practice && <SessionLauncher pause={()=>setWatching(false)} />}
           <label className="mode-select">
             <span>Mode</span>
             <select value={strategyMode} onChange={(event) => setMode(event.target.value as StrategyMode)}>
@@ -1033,11 +1077,17 @@ function Table({ practice, preferences, initial }: {
 
           {coachEnabled && strategyMode !== 'classic' && strategyMode !== 'exam' && (
             <div className="coach-content">
-              {table.stage === 'betting' && (
-                <div className="coach-empty">
-                  <span>PLACE YOUR WAGER</span>
-                  <small>Coach action appears after the deal.</small>
-                </div>
+              {!practice && bettingOpen && !watching && (
+                <WagerCoach shoe={shoe} left={table.cardsRemaining} seen={countState} visible={showCount}
+                  money={formatMoney} bank={table.balanceCents} min={minimumBetDollars*100} max={maximumBetDollars*100}
+                  selected={oneTime} apply={setOneTime} />
+              )}
+              {practice && (
+                <details className="opening-preview" onToggle={e=>setPreview(e.currentTarget.open)}>
+                  <summary>Preview the opening wager</summary>
+                  {preview && <WagerCoach shoe={shoe} left={capacity-history.length} seen={prior} visible={showCount}
+                    bank={practice.deal.bankroll} money={formatMoney} min={1000} max={50000} />}
+                </details>
               )}
 
               {!practice && bettingOpen && hasBetPanel && (
@@ -1046,7 +1096,7 @@ function Table({ practice, preferences, initial }: {
                   {bettingPolicy==='count-ramp'&&!rampReady&&<p className="joint-limit">The ramp is paused. This deal uses your flat wager.</p>}
                   <label className="mode-select">
                     <span>Betting policy</span>
-                    <select value={bettingPolicy} onChange={(event) => setBettingPolicy(event.target.value as BettingPolicy)}>
+                    <select value={bettingPolicy} onChange={(event) => { setOneTime(null); setBettingPolicy(event.target.value as BettingPolicy) }}>
                       <option value="flat">Flat wager</option>
                       <option value="fixed-fraction">Fixed bankroll fraction</option>
                       <option value="count-ramp" disabled={!rampReady}>1–4 Hi-Lo ramp · simulation</option>
@@ -1060,7 +1110,7 @@ function Table({ practice, preferences, initial }: {
                   {bettingPolicy === 'fixed-fraction' && (
                     <label className="mode-select">
                       <span>Bankroll fraction</span>
-                      <select value={fixedBankrollPercent} onChange={(event) => setFixedBankrollPercent(Number(event.target.value))}>
+                      <select value={fixedBankrollPercent} onChange={(event) => { setOneTime(null); setFixedBankrollPercent(Number(event.target.value)) }}>
                         <option value={1}>1%</option>
                         <option value={2}>2%</option>
                         <option value={5}>5%</option>
@@ -1089,7 +1139,8 @@ function Table({ practice, preferences, initial }: {
                   </div>}
                   {!rampReady&&<p className="coach-detailed">The simulated ramp requires Hi-Lo deviations, a visible count and Standard casino rules with six decks, 75% cut and 3:2 payout.</p>}
                   {rampReady&&<p className="coach-detailed">The 1–4 ramp bets the minimum through +1, twice it at +2, three times at +3 and four times at +4 or higher. Hiding the count or changing modes resets the ramp to flat.</p>}
-                  <div className="count-row"><span>Suggested wager</span><strong>{bettingRecommendation.suggestedWagerCents === null ? 'Unavailable' : formatMoney(bettingRecommendation.suggestedWagerCents)}</strong></div>
+                  <div className="count-row"><span>Policy wager</span><strong>{bettingRecommendation.suggestedWagerCents === null ? 'Unavailable' : formatMoney(bettingRecommendation.suggestedWagerCents)}</strong></div>
+                  {oneTime!==null && <p className="coach-detailed">Next deal only · {formatMoney(oneTime)} overrides this policy.</p>}
                   <p className="coach-detailed">{bettingRecommendation.explanation}</p>
                   <p className="coach-detailed">Wagers use {chipStep}¢ increments so payouts settle in whole cents. The ramp is an experiment. It increases the amount at risk.</p>
                 </div>
@@ -1488,8 +1539,8 @@ function Table({ practice, preferences, initial }: {
           )}
 
           <div className="session-stat">
-            <span>Wager</span>
-            <strong>{formatMoney(table.stage === 'playing' || table.stage === 'insurance' ? activeBetCents : (table.hands[0]?.betCents ?? currentBetCents))}</strong>
+            <span>{guest?'Your last wager · sat out':'Wager'}</span>
+            <strong>{formatMoney(guest?0:table.stage === 'playing' || table.stage === 'insurance' ? activeBetCents : (table.hands[0]?.betCents ?? currentBetCents))}</strong>
           </div>
           <div className="session-stat">
             <span>Hands</span>
@@ -1501,7 +1552,7 @@ function Table({ practice, preferences, initial }: {
           </div>
           <div className="session-note">
             <span className="session-dot" />
-            <span>{table.stage === 'playing' ? 'IN PLAY' : table.stage === 'insurance' ? 'INSURANCE OFFERED' : table.stage === 'settled' ? 'HAND SETTLED' : 'TABLE READY'}</span>
+            <span>{guest?'OBSERVING':table.stage === 'playing' ? 'IN PLAY' : table.stage === 'insurance' ? 'INSURANCE OFFERED' : table.stage === 'settled' ? 'HAND SETTLED' : 'TABLE READY'}</span>
           </div>
         </aside>
       </main>

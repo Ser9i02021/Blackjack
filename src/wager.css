@@ -1,0 +1,35 @@
+.opening-coach {
+  background: #0a2422;
+  border: 1px solid #33625a;
+  border-radius: 14px;
+  padding: 15px;
+  color: #e2f2ea;
+  font-size: 13px;
+  line-height: 1.45;
+  text-align: left;
+  font-variant-numeric: tabular-nums;
+}
+.opening-coach header, .opening-stat {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.opening-coach header {font-size: 15px; font-weight: 700}
+.opening-coach header small {color: #84d7b4; font-size: 11px; text-transform: uppercase; letter-spacing: .07em}
+.opening-coach p {margin: 6px 0; color: #c5d7d3; font-size: 13px}
+.opening-coach .opening-note {color: #f4d598}
+.opening-result {display: block; color: #f8d696; font-size: 25px; margin-top: 8px}
+.opening-stat {margin-top: 12px}
+.opening-coach details {margin-top: 12px; border-top: 1px solid #33514c; padding-top: 10px}
+.opening-coach summary {cursor: pointer; font-weight: 600; color: #94dfc8}
+.opening-coach button {
+  background:#a5e4c4; color:#10392d; border:0; font-weight:700; width:100%;
+  padding:10px 6px; border-radius:8px; margin-top:7px; cursor:pointer;
+}
+.opening-coach button:hover {background:#d2f7e1}
+.opening-preview {margin: 10px 0; color: #aedace; font-size: 13px}
+.opening-preview > summary {cursor: pointer; margin-bottom: 8px}
+.opening-bank {display:flex; align-items:center; gap:7px; margin:10px 0; cursor:pointer}
+.opening-bank input {accent-color:#94dfc8; width:16px; height:16px}
