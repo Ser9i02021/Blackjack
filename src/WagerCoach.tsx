@@ -59,6 +59,7 @@ export function WagerCoach(props:Props) {
     : 'Checking possible wagers…'
   return <section className="opening-coach" aria-label="Wager coach">
     <header><span>Wager coach</span><small>{apply?'Next deal':'Practice replay'}</small></header>
+    <p>Constrained full Kelly · one round</p>
     {!apply && <p>Before the scripted deal, using only prior observations. The practice wager stays fixed.</p>}
     {!apply && props.bank!==100000 && <label className="opening-bank">
       <input type="checkbox" checked={exampleBalance} onChange={e=>setExampleBalance(e.target.checked)}/>

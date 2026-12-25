@@ -1,0 +1,20 @@
+.risk-panel {background:#f9fbf6;color:#173f35;border:1px solid #b7c9bf;border-radius:14px;padding:13px;margin:10px 0;font:500 13px/1.45 'DM Sans',sans-serif;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.risk-panel label,.risk-panel .risk-next,.risk-warning div {display:flex;align-items:center;gap:7px;flex-wrap:wrap;font-weight:700}
+.risk-panel select,.risk-panel input {accent-color:#14503d;cursor:pointer;color:inherit}
+.risk-panel select {background:white;border:1px solid #97b4a8;border-radius:6px;font:inherit;margin-left:auto;padding:4px 8px}
+.risk-panel input {width:16px;height:16px;margin:0}
+.risk-panel p {font-size:12px;margin:6px 0;color:#476259;line-height:1.5}
+.risk-panel p:last-child {margin-bottom:0}
+.risk-panel .risk-next {border-top:1px solid #c5d6cb;padding-top:8px;margin-top:8px}
+.risk-next b {font-size:18px;margin-left:auto}
+.risk-panel table {width:100%;border-collapse:collapse;font-size:12px;table-layout:fixed}
+.risk-panel th,.risk-panel td {padding:6px 1px;border-bottom:1px solid #d6dfd9;text-align:right}
+.risk-panel th:first-child {width:34%;text-align:left}
+.risk-panel tbody tr:first-child {font-weight:bold;color:#853c16}
+.risk-panel .risk-warning,.risk-panel .risk-note {padding:8px;background:#f8ecd6;color:#72441a;font-size:12px;border-radius:7px;margin:8px 0}
+.risk-warning div {font-weight:500;justify-content:space-between;margin-top:3px}
+.risk-warning small {display:block;font-size:11px;margin-top:4px}
+.risk-panel summary {font-weight:700;cursor:pointer}
+.risk-panel button {background:#edf5ee;color:#184435;width:100%;padding:8px 4px;font:inherit;font-weight:700;border-radius:7px;border:1px solid #8fb1a1;cursor:pointer}
+.risk-panel button:hover {background:#d8e9de}
+.risk-panel label+label {margin-top:6px}

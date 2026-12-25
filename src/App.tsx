@@ -1,3 +1,5 @@
+import { RiskPanel } from './RiskPanel'
+import { advance } from './game/simulation/progression'
 import { WatchPanel } from './WatchPanel'
 import { guestRound, watchCount } from './game/watch'
 import { WagerCoach } from './WagerCoach'
@@ -459,6 +461,9 @@ function Table({ practice, preferences, initial }: {
     fixedBankrollPercent,
     table.balanceCents,
   ])
+  const [riskHorizon,setRiskHorizon]=useState(0)
+  const [sequence,setSequence]=useState({next:0,message:''})
+  const riskNext=sequence.next || minimumBetDollars*100
   const [oneTime,setOneTime] = useState<number|null>(null)
   const [preview,setPreview] = useState(false)
   const prior = useMemo(() => {
@@ -616,6 +621,16 @@ function Table({ practice, preferences, initial }: {
       if (initialWagerCents <= 0) throw new Error('Cannot record a completed round without its initial wager.')
       const netProfitCents = refreshedTable.balanceCents - startingBankrollCents
       const totalWageredCents = refreshedTable.hands.reduce((sum, hand) => sum + hand.betCents, 0) + insuranceWagerCents
+      if(riskHorizon){
+        const low=minimumBetDollars*100, high=maximumBetDollars*100
+        const follows=initialWagerCents===riskNext
+        const next=follows?advance(riskNext,netProfitCents,refreshedTable.balanceCents,low,high):low
+        const message=!follows?'Different stake. Sequence reset.':
+          netProfitCents<0 && next===low?'Next doubled stake blocked by the table limit or balance. Sequence reset.':
+          netProfitCents<0?'Net loss. The simulation now tests twice the previous stake.':
+          netProfitCents===0?'Push. Stake unchanged.':'Net win. Sequence reset.'
+        setSequence({next,message})
+      }
       setObservedRoundOutcomes((current) => [
         ...current,
         { netProfitCents, openingWagerCents: initialWagerCents, totalWageredCents },
@@ -723,6 +738,7 @@ function Table({ practice, preferences, initial }: {
     const parsed = Math.round(Number(value))
     if (!Number.isFinite(parsed)) return
     const nextMinimum = Math.min(maximumBetDollars, Math.max(10, Math.min(500, parsed)))
+    setSequence({next:0,message:''})
     setMinimumBetDollars(nextMinimum)
     setBetDollars((current) => Math.max(nextMinimum, current))
   }
@@ -732,6 +748,7 @@ function Table({ practice, preferences, initial }: {
     const parsed = Math.round(Number(value))
     if (!Number.isFinite(parsed)) return
     const nextMaximum = Math.max(minimumBetDollars, Math.min(500, Math.max(10, parsed)))
+    setSequence({next:0,message:''})
     setMaximumBetDollars(nextMaximum)
     setBetDollars((current) => Math.min(nextMaximum, current))
   }
@@ -778,6 +795,7 @@ function Table({ practice, preferences, initial }: {
       if(bettingPolicy==='count-ramp')setBettingPolicy('flat')
       setWatching(false)
       setGuest('')
+      setSequence({next:0,message:''})
       setWatched(0)
       setRoundNumber(0)
       setMachine({ game: createGame(table.balanceCents, next), history: [], shoe: next })
@@ -1082,6 +1100,14 @@ function Table({ practice, preferences, initial }: {
                   money={formatMoney} bank={table.balanceCents} min={minimumBetDollars*100} max={maximumBetDollars*100}
                   selected={oneTime} apply={setOneTime} />
               )}
+              {!practice && bettingOpen && !watching && <RiskPanel
+                shoe={shoe} bank={table.balanceCents} min={minimumBetDollars*100} max={maximumBetDollars*100}
+                visible={showCount} seen={countState} left={table.cardsRemaining} money={formatMoney}
+                selected={oneTime} apply={setOneTime} next={riskNext} message={sequence.message}
+                horizon={riskHorizon} setHorizon={n=>{
+                  if(!n || !riskHorizon){setSequence({next:0,message:''});setOneTime(null)}
+                  setRiskHorizon(n)
+                }} />}
               {practice && (
                 <details className="opening-preview" onToggle={e=>setPreview(e.currentTarget.open)}>
                   <summary>Preview the opening wager</summary>

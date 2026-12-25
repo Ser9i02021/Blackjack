@@ -16,7 +16,7 @@ function chart({shoe}: Pool) {
   const r = shoe.casino ?? standardRules
   const rules = {...r, deckCount:shoe.deckCount, hitSplitAces:false, insurancePayout:'2:1' as const, shufflePenetration:shoe.penetration}
   const first:string[] = [], hit:boolean[] = []
-  function action(up:number, phase:number, values:number[], t:number, soft:boolean) {
+  function action(up:number, phase:number, values:number[], t:number, soft:boolean, spare=7) {
     const opening = values.length===2, fromAceSplit = phase>0 && values[0]===1
     const hand:HandView = {
       cards:values.map(card), id:'', isFocused:true, winner:null, betCents:100, total:t, isSoft:soft,
@@ -25,7 +25,7 @@ function chart({shoe}: Pool) {
       allowDouble:opening && !fromAceSplit, allowSurrender:opening && !phase && r.lateSurrender,
     }
     const state:PublicGameState = {
-      rules, dealerUpcard:card(up), stage:'playing', bankrollCents:700, exposedCards:[],
+      rules, dealerUpcard:card(up), stage:'playing', bankrollCents:100*spare, exposedCards:[],
       hands:Array(phase===2?r.maxSplitHands:phase+1).fill(hand), dealerCardsVisible:[],
       focusedHandIndex:0, cardsRemaining:0, deckPenetration:0,
     }
@@ -41,15 +41,24 @@ function chart({shoe}: Pool) {
       hit[more(up,soft,t)]=action(up,0,soft?[1,1,1]:[2,2,2],t,soft)==='hit'
     }
   }
-  return {first,hit}
+  // A simulated progression can leave too little for another split or double.
+  // Cache the same live basic-strategy decisions with the actual spare bets.
+  const limited: string[] = []
+  function choose(up:number, phase:number, a:number, b:number, spare:number) {
+    const index=key(phase,up,a,b)
+    if (spare>=4 || first[index]==='stand' && total(a+b,a===1||b===1)===21) return first[index]
+    const t=total(a+b,a===1||b===1)
+    return limited[4000*spare+index] ??= action(up,phase,[a,b],t,t>a+b,spare)
+  }
+  return {choose,hit}
 }
 
 export function buildRound(pool: Pool) {
   const rules=pool.shoe.casino??standardRules
-  const {first,hit}=chart(pool)
+  const {choose,hit}=chart(pool)
   const left=new Uint8Array(4), right=new Uint8Array(4), totals=new Uint8Array(4), stakes=new Uint8Array(4)
   // Return net profit in tenths of one opening wager, including all hands.
-  return (draw:()=>number) => {
+  return (draw:()=>number, spare=7) => {
     left[0]=draw()
     const up=draw()
     right[0]=draw()
@@ -62,7 +71,11 @@ export function buildRound(pool: Pool) {
     for(let j=0;j<size;j++){
       const a=left[j], b=right[j]
       let p=a+b, ace=a===1||b===1
-      const act=first[key(size===1?0:size===rules.maxSplitHands?2:1,up,a,b)]
+      const act=choose(up,size===1?0:size===rules.maxSplitHands?2:1,a,b,spare)
+      if (act==='split'||act==='double') {
+        if (spare<1) throw Error('Unfunded follow-up')
+        spare--
+      }
       if(act==='surrender') return -5
       if(act==='split'){
         right[j]=draw()
