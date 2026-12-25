@@ -1,12 +1,13 @@
 import {useEffect, useMemo, useState} from 'react'
 import RiskWorker from './game/simulation/progression.worker?worker&inline'
-import type {Forecast, ForecastInput} from './game/simulation/progression'
+import {pathBudget, type Forecast, type ForecastInput} from './game/simulation/progression'
+import {reservedStake} from './game/strategy/hybrid'
 import {publicPool, type Limits} from './game/strategy/wagerCoach'
 import type {CountingResult} from './game/strategy/exposedCardLedger'
 import './risk.css'
 
 type Props=Limits & {
-  next:number, horizon:number, setHorizon:(n:number)=>void, message:string
+  next:number, horizon:number, enabled:boolean, toggle:(enabled:boolean)=>void, reserve:boolean, message:string
   left:number, seen:CountingResult, visible:boolean, money:(v:number)=>string
   selected:number|null, apply:(n:number|null)=>void
 }
@@ -36,7 +37,7 @@ function useRisk(q:ForecastInput|null){
   return last?.input===q?last.reply:null
 }
 
-function Results({data,money}:{data:Forecast,money:Props['money']}){
+function Results({data,money,reserve}:{data:Forecast,reserve:boolean,money:Props['money']}){
   const {flat:f,martingale:m,paths}=data
   const pc=(x:number)=>(100*x/paths).toFixed(2)+'%'
   const usd=(x:number)=>money(Math.round(x*100))
@@ -53,6 +54,7 @@ function Results({data,money}:{data:Forecast,money:Props['money']}){
     <div className="risk-warning">The next doubled stake is blocked at least once in <b>{pc(m.blocked)}</b> of sessions.
       <div>By the table limit <b>{pc(m.table)}</b></div>
       <div>By the balance <b>{pc(m.funds)}</b></div>
+      {reserve&&<div>Reserve prevented a raise in {pc(m.held)} of sessions.</div>}
       <small>These events can overlap. A blocked increase resets the stake.</small>
     </div>
     <p>Ruin means falling below the table minimum. Zero observed cases still allow a positive risk.</p>
@@ -66,22 +68,23 @@ function Results({data,money}:{data:Forecast,money:Props['money']}){
   </>
 }
 
-export function RiskPanel({bank:live,shoe,left,seen,visible,min,max,next:pending,horizon,message,setHorizon,money,selected,apply}:Props){
+export function RiskPanel({bank:live,shoe,left,seen,visible,min,max,next:pending,horizon,message,enabled,toggle,reserve,money,selected,apply}:Props){
   const [example,setExample]=useState(0)
   const bank=example||live
   const next=example?min:pending
+  const stake=reserve?reservedStake(next,bank,min,horizon):next
   const input=useMemo(()=>{
-    const pool=visible && horizon && bank>=min ? publicPool(shoe,left,seen):null
-    return pool?{pool,bank,min,max,next,horizon}:null
-  },[bank,shoe,left,seen,visible,min,max,next,horizon])
+    const pool=enabled && visible && horizon>0 && bank>=min ? publicPool(shoe,left,seen):null
+    return pool?{pool,bank,min,max,next,horizon,reserve}:null
+  },[bank,shoe,left,seen,visible,min,max,next,horizon,enabled,reserve])
   const data=useRisk(input)
   return <section className="risk-panel" aria-label="Martingale comparison">
-    <label><input type="checkbox" checked={!!horizon} onChange={e=>{setExample(0);setHorizon(e.target.checked?100:0)}}/>
+    <label><input type="checkbox" checked={enabled} onChange={e=>{setExample(0);toggle(e.target.checked)}}/>
       Compare Martingale</label>
-    {!horizon?<p>See the risk of doubling after losses.</p>:<>
-      <p>Experimental alternative · virtual chips only. Doubling cannot turn a negative edge positive.</p>
-      <label>Next rounds <select value={horizon} onChange={e=>setHorizon(+e.target.value)}>
-        {[25,100,250].map(n=><option key={n}>{n}</option>)}</select></label>
+    {!enabled?<p>See the risk of doubling after losses.</p>:<>
+      <p>Separate all-round comparison, independent of the hybrid plan. Doubling cannot turn a negative edge positive.</p>
+      <p className="risk-time"><b>{horizon} table {horizon===1?'round':'rounds'} left</b> · {reserve?'Martingale with reserve':'Classic Martingale'}</p>
+      {reserve&&<p>Raises leave a minimum for each later round. Splits and doubles can use that reserve.</p>}
       <label>Bankroll <select aria-label="Forecast bankroll" value={example} onChange={e=>setExample(+e.target.value)}>
         <option value={0}>Live</option>
         {[1000,2500,10000,50000].map(n=><option key={n} value={n*100}>{money(n*100)}</option>)}
@@ -91,14 +94,14 @@ export function RiskPanel({bank:live,shoe,left,seen,visible,min,max,next:pending
       {!example && message && <p className="risk-note">{message}</p>}
       <div aria-live="polite">
       {!input?<p>{bank<min?'Balance below minimum.':!visible?'Reveal shoe counts for a forecast.':'Incomplete public card history. Wait for a shuffle.'}</p>:
-       !data?<p>Simulating 10,000 sessions…</p>:
+       !data?<p>Simulating {pathBudget(horizon).toLocaleString('en-US')} sessions…</p>:
        typeof data==='string'?<p>{data==='short'?'A simulated shoe ran out. Use an earlier cut.':'Forecast unavailable. Check worker support.'}</p>:<>
-        <div className="risk-next">Next simulated stake <b>{money(next)}</b></div>
+        <div className="risk-next">Next simulated stake <b>{money(stake)}</b></div>
         <p>{data.paths.toLocaleString('en-US')} sessions per policy{input.pool.shuffle?' · Fresh shoe after cut':''}</p>
-        <Results data={data} money={money}/>
+        <Results data={data} money={money} reserve={reserve}/>
         <p>The sequence doubles the opening stake after a net loss, holds on a push and resets on a win. Splits and doubles can prevent recovery even after a win.</p>
-        <p>Only matching wagers advance the sequence. A different stake resets it. Watching pauses it. Nothing is placed automatically.</p>
-        {!example && (selected===null?<button type="button" onClick={()=>apply(next)}>Try {money(next)} once in game</button>:
+        <p>This comparison tracks every matching wager, regardless of the edge. A different stake resets it. Watching pauses it. Nothing is placed automatically.</p>
+        {!example && (selected===null?<button type="button" onClick={()=>apply(stake)}>Try {money(stake)} once in game</button>:
          <button type="button" onClick={()=>apply(null)}>Clear {money(selected)} selection</button>)}
        </>}
       </div>

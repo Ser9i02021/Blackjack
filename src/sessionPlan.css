@@ -1,0 +1,58 @@
+.hp-dialog {width:min(540px,94vw);max-height:94dvh;margin:auto;border:0;border-radius:20px;padding:0;color:#18392e;background:#f8f8f2;box-shadow:0 22px 95px #051e1880;font:500 14px/1.42 'DM Sans',sans-serif;overscroll-behavior:contain}
+.hp-dialog::backdrop {background:#0a201cc4;backdrop-filter:blur(5px)}
+.hp-dialog header {background:#123d32;color:#fff;padding:23px 28px 20px;border-bottom:3px solid #cda65d}
+.hp-dialog .hp-kicker {font-size:11px;letter-spacing:.16em;font-weight:700;color:#ebcd8b}
+.hp-dialog h1 {font:700 29px/1.12 'Space Grotesk',sans-serif;margin:9px 0 6px;letter-spacing:-.035em;color:#fff}
+.hp-dialog header p {font-size:13px;color:#c3ddd4;margin:0}
+.hp-content {padding:19px 28px 16px}
+.hp-dialog fieldset {padding:0;border:0;margin:0 0 17px;min-width:0}
+.hp-dialog legend,.hp-question {display:block;font:700 16px/1.35 'Space Grotesk',sans-serif;padding:0;color:#15382e}
+.hp-choice {cursor:pointer;display:flex;align-items:center;gap:13px;border:1px solid #cdd8cd;background:white;padding:11px 13px;border-radius:11px;margin:8px 0 0}
+.hp-choice:hover,.hp-picked {background:#edf5ef;border-color:#32735e}
+.hp-picked {box-shadow:inset 0 0 0 1px #32735e}
+.hp-choice small {display:block;color:#50655c;font-size:12px}
+.hp-choice svg,.hp-choice input {flex:none;color:#25614e}
+.hp-choice input {accent-color:#17543f;margin:0 0 0 auto;width:17px;height:17px}
+.hp-numbers {display:flex;gap:6px;margin:8px 0 17px}
+.hp-numbers>* ,.hp-dialog select {min-width:0;background:white;color:#173f33;border:1px solid #bccfc3;border-radius:8px;font:600 14px 'DM Sans',sans-serif;padding:9px 8px}
+.hp-numbers button {flex:1;cursor:pointer}
+.hp-numbers input {flex:2.4;width:100px}
+.hp-numbers button[aria-pressed=true] {background:#d6eddf;border-color:#32735e}
+.hp-rules {display:grid;grid-template-columns:1fr 1fr;gap:11px}
+.hp-rules label,.hp-balance {font-size:12px;font-weight:700}
+.hp-dialog select {cursor:pointer;font-size:13px;width:100%;display:block;margin-top:4px}
+.hp-dialog .hp-help {margin:8px 0;color:#52665d;font-size:12px}
+.hp-balance {display:flex;align-items:center;justify-content:space-between}
+.hp-balance select {width:auto;min-width:125px}
+.hp-submit,.hp-link {display:flex;align-items:center;justify-content:center;gap:9px;width:100%;border:0;font:700 14px 'DM Sans',sans-serif;cursor:pointer}
+.hp-submit {margin:15px 0 0;background:#174f40;color:white;padding:13px;border-radius:10px}
+.hp-submit:disabled {background:#dce3dc;color:#54675e;cursor:default}
+.hp-link {background:none;color:#245944;font-size:12px;margin-top:10px;text-decoration:none}
+.hp-bar {background:#fbfbf6;border:1px solid #c5d4c9;padding:13px 16px;border-radius:12px;margin-top:12px;font-size:14px;line-height:1.4;color:#173e31}
+.hp-top,.hp-now,.hp-pair,.hp-score {display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap}
+.hp-top span,.hp-bar small {font-size:12px;color:#57665d}
+.hp-bar progress {display:block;height:6px;width:100%;margin:10px 0;accent-color:#27745b}
+.hp-bar button {background:white;border:1px solid #9ab4a5;border-radius:7px;font:700 12px 'DM Sans',sans-serif;padding:7px 13px;color:#1d543e;cursor:pointer}
+.hp-bar button:disabled {opacity:.5;cursor:default}
+.hp-now button {background:#144938;color:#fff;border-color:#144938}
+.hp-now b {font-size:17px}
+.hp-pair,.hp-score {font-size:12px;border-top:1px solid #34534a;padding:6px 0}
+.hp-on {color:#f7d792}
+.hp-score span {color:#c6dbd6}
+@media(max-width:550px) {
+ .hp-dialog header,.hp-content {padding:16px}
+ .hp-choice {padding:9px;gap:9px}
+ .hp-dialog h1 {font-size:25px}
+ .hp-choice small {font-size:11px}
+ .hp-rules {grid-template-columns:1fr;gap:6px}
+ .hp-numbers>* {font-size:12px;padding:8px 3px}
+ .hp-top span {order:3;width:100%}
+}
+
+.hp-follow {display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin-top:9px;cursor:pointer;font-size:13px}
+.hp-follow input {margin:0;accent-color:#14513f;width:16px;height:16px}
+.hp-follow small {font-size:12px}
+.hp-now .hp-observe {background:#154738;color:white;border-color:#154738}
+.hp-dialog .hp-numbers {margin-bottom:6px}
+.hp-dialog .hp-rules {margin-top:12px}
+.hp-dialog .hp-rules label {min-width:0}

@@ -23,9 +23,9 @@ describe('Opening wager coach',()=>{
     expect(chooseOpening({fit,check:fit},limits)?.cents).toBe(3002)
     expect(chooseOpening({fit,check:fit},{...limits,max:2500})?.cents).toBe(2500)
     expect(chooseOpening({fit,check:fit},{...limits,min:3500})?.cents).toBe(3500)
-    expect(chooseOpening({fit,check:fit},{...limits,min:7000})?.cents).toBe(0)
-    expect(chooseOpening({fit,check:sample(52,100)},limits)?.cents).toBe(0)
-    expect(chooseOpening({fit:sample(490000),check:fit},limits)?.cents).toBe(0)
+    expect(chooseOpening({fit,check:fit},{...limits,min:7000})?.cents).toBe(7000)
+    expect(chooseOpening({fit,check:sample(52,100)},limits)?.cents).toBe(1000)
+    expect(chooseOpening({fit:sample(490000),check:fit},limits)?.cents).toBe(1000)
   })
   it('protects the reserve and honors both payment grids',()=>{
     expect(funding(limits).cap).toBe(11764)

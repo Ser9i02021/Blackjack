@@ -1,3 +1,6 @@
+import { SessionPlan, PlanBar, HybridCard } from './SessionPlan'
+import { useHybrid } from './useHybrid'
+import { observe, progression, reservedStake, settle, type Block, type Plan } from './game/strategy/hybrid'
 import { RiskPanel } from './RiskPanel'
 import { advance } from './game/simulation/progression'
 import { WatchPanel } from './WatchPanel'
@@ -369,8 +372,12 @@ function Table({ practice, preferences, initial }: {
   const pendingRound = useRef<{
     startingBankrollCents: number
     initialWagerCents: number
+    trackingMartingale: boolean
     insuranceWagerCents: number
   } | null>(null)
+  const [block,setBlock]=useState<Block|null>(null)
+  const [prefill,setPrefill]=useState(false)
+  const [editing,setEditing]=useState(false)
   const [roundNumber, setRoundNumber] = useState(practice ? 1 : 0)
   const [watched,setWatched]=useState(0)
   const [guest,setGuest]=useState('')
@@ -461,17 +468,50 @@ function Table({ practice, preferences, initial }: {
     fixedBankrollPercent,
     table.balanceCents,
   ])
-  const [riskHorizon,setRiskHorizon]=useState(0)
+  const [compareMart,setCompareMart]=useState(false)
+  const remaining=block?block.rounds-block.done:0
+  const reserve=block?.down==='reserve'
   const [sequence,setSequence]=useState({next:0,message:''})
-  const riskNext=sequence.next || minimumBetDollars*100
+  const riskPending=sequence.next || minimumBetDollars*100
+  const riskNext=reserve?reservedStake(riskPending,table.balanceCents,minimumBetDollars*100,remaining):riskPending
   const [oneTime,setOneTime] = useState<number|null>(null)
   const [preview,setPreview] = useState(false)
   const prior = useMemo(() => {
     const ledger = observePublicCards(createShoeObservationState(capacity,capacity),history,capacity-history.length)
     return { observedCards:ledger.observations.length, exposedFrequencies:ledger.exposedFrequencies }
   },[capacity,history])
-  const currentBetCents = oneTime ?? bettingRecommendation.suggestedWagerCents ?? 0
-  const canAffordBet = oneTime!==null || bettingRecommendation.status === 'recommended'
+  const coached=coachEnabled && strategyMode!=='classic' && strategyMode!=='exam'
+  const needsSetup=!practice && bettingOpen && (!block || block.done>=block.rounds || table.balanceCents<minimumBetDollars*100)
+  const promptPlan=needsSetup||editing
+  const quote=useHybrid(block,!practice&&coached&&bettingOpen&&!watching&&!promptPlan,
+    showCount,shoe,table.balanceCents,minimumBetDollars*100,maximumBetDollars*100,table.cardsRemaining,countState)
+  function startPlan(plan:Plan,start:number){
+    if(!bettingOpen||practice)return
+    const reset=table.balanceCents<minimumBetDollars*100||!block
+    if(reset && (block||table.balanceCents!==start)){
+      setMachine({game:createGame(start,shoe),history:[],shoe})
+      setObservationState(createShoeObservationState(capacity,capacity))
+      setWatched(0)
+      setRoundNumber(0)
+      setGuest('')
+      setInsuranceTaken(false)
+      setObservedRoundOutcomes([])
+      setComparisonResult(null)
+    }
+    const done=editing&&block?block.done:0
+    setBlock({...plan,rounds:done+plan.rounds,done,observed:editing?block?.observed:0,start:editing&&block?block.start:start,
+      next:minimumBetDollars*100,serial:(block?.serial??0)+1})
+    setWatching(false)
+    setEditing(false)
+    if(!editing)setPrefill(false)
+    setOneTime(null)
+    setSequence({next:0,message:''})
+    setNotice('')
+  }
+  const following=prefill && !!quote && oneTime===null
+  const currentBetCents = oneTime ?? (following?quote.amount:bettingRecommendation.suggestedWagerCents) ?? 0
+  const canAffordBet = !watching && !promptPlan && !(following && quote.loading) && (oneTime!==null || bettingRecommendation.status==='recommended') &&
+    currentBetCents>=minimumBetDollars*100 && currentBetCents<=Math.min(table.balanceCents,maximumBetDollars*100)
   const activeBetCents = table.hands[0]?.betCents ?? currentBetCents
   const projectedWagerFraction=fixedBankrollPercent/100
   const riskRuinThresholdCents = Math.max(
@@ -621,7 +661,10 @@ function Table({ practice, preferences, initial }: {
       if (initialWagerCents <= 0) throw new Error('Cannot record a completed round without its initial wager.')
       const netProfitCents = refreshedTable.balanceCents - startingBankrollCents
       const totalWageredCents = refreshedTable.hands.reduce((sum, hand) => sum + hand.betCents, 0) + insuranceWagerCents
-      if(riskHorizon){
+      const tracked=pendingRound.current.trackingMartingale
+      setBlock(p=>p?settle(p,netProfitCents,initialWagerCents,tracked,refreshedTable.balanceCents,
+        minimumBetDollars*100,maximumBetDollars*100):p)
+      if(compareMart){
         const low=minimumBetDollars*100, high=maximumBetDollars*100
         const follows=initialWagerCents===riskNext
         const next=follows?advance(riskNext,netProfitCents,refreshedTable.balanceCents,low,high):low
@@ -641,16 +684,19 @@ function Table({ practice, preferences, initial }: {
   }
 
   function observeRound(){
-    if(practice||!bettingOpen||pendingRound.current||comparisonRunning)return
+    if(practice||promptPlan||!bettingOpen||pendingRound.current||comparisonRunning)return
     setNotice('')
     setInsuranceTaken(false)
     setOneTime(null)
     setGuest(guestRound(game,minimumBetDollars*100))
     setWatched(value=>value+1)
+    setBlock(p=>p?observe(p):p)
+    if(remaining<=1)setWatching(false)
     refresh()
   }
 
   function dealNextHand() {
+    if(watching||promptPlan||practice||pendingRound.current||!bettingOpen)return
     setWatching(false)
     if (!canAffordBet) {
       setNotice(bettingRecommendation.explanation)
@@ -664,6 +710,7 @@ function Table({ practice, preferences, initial }: {
     setRoundNumber((value) => value + 1)
     pendingRound.current = {
       startingBankrollCents: table.balanceCents,
+      trackingMartingale: !!quote && progression(quote.rule) && quote.amount===currentBetCents,
       initialWagerCents: currentBetCents,
       insuranceWagerCents: 0,
     }
@@ -717,7 +764,7 @@ function Table({ practice, preferences, initial }: {
         seed: comparisonSeed,
         shoe,
         shoes: comparisonShoes,
-        openingWagerCents: currentBetCents,
+        openingWagerCents: Math.max(minimumBetDollars*100,currentBetCents),
       }, setComparisonProgress)
       setComparisonResult(result)
     } catch (error) {
@@ -739,6 +786,7 @@ function Table({ practice, preferences, initial }: {
     if (!Number.isFinite(parsed)) return
     const nextMinimum = Math.min(maximumBetDollars, Math.max(10, Math.min(500, parsed)))
     setSequence({next:0,message:''})
+    setBlock(p=>p?{...p,next:nextMinimum*100,serial:p.serial+1}:p)
     setMinimumBetDollars(nextMinimum)
     setBetDollars((current) => Math.max(nextMinimum, current))
   }
@@ -749,6 +797,7 @@ function Table({ practice, preferences, initial }: {
     if (!Number.isFinite(parsed)) return
     const nextMaximum = Math.max(minimumBetDollars, Math.min(500, Math.max(10, parsed)))
     setSequence({next:0,message:''})
+    setBlock(p=>p?{...p,next:minimumBetDollars*100,serial:p.serial+1}:p)
     setMaximumBetDollars(nextMaximum)
     setBetDollars((current) => Math.min(nextMaximum, current))
   }
@@ -772,6 +821,7 @@ function Table({ practice, preferences, initial }: {
   function setCoach(enabled: boolean) {
     setOneTime(null)
     if(!enabled&&bettingPolicy==='count-ramp')setBettingPolicy('flat')
+    setWatching(false)
     setCoachEnabled(enabled)
     preferences.setItem('blackjack-coach-enabled', String(enabled))
   }
@@ -796,6 +846,7 @@ function Table({ practice, preferences, initial }: {
       setWatching(false)
       setGuest('')
       setSequence({next:0,message:''})
+      setBlock(p=>p?{...p,next:minimumBetDollars*100,serial:p.serial+1}:p)
       setWatched(0)
       setRoundNumber(0)
       setMachine({ game: createGame(table.balanceCents, next), history: [], shoe: next })
@@ -822,6 +873,9 @@ function Table({ practice, preferences, initial }: {
 
   return (
     <div className={practice ? 'app-shell practice-table' : 'app-shell'} data-revision={revision}>
+      {promptPlan&&<SessionPlan prior={block} bank={table.balanceCents} min={minimumBetDollars*100} max={maximumBetDollars*100}
+        submit={startPlan} cancel={editing?()=>setEditing(false):undefined}
+        practiceURL={`?practice&decks=${shoe.deckCount}&cut=${shoe.penetration}&rules=${encodeURIComponent(JSON.stringify(rules))}`}/>}
       <header className="topbar">
         <div className="brand-lockup">
           <div className="brand-mark">21</div>
@@ -939,13 +993,13 @@ function Table({ practice, preferences, initial }: {
             ) : bettingOpen ? (
               <>
                 <div className="wager-control">
-                  <span className="eyebrow">{oneTime===null?'YOUR WAGER':'ONE-TIME WAGER'}</span>
+                  <span className="eyebrow">{following?'COACH WAGER':oneTime===null?'YOUR WAGER':'ONE-TIME WAGER'}</span>
                   <div className="wager-stepper">
-                    <button type="button" className="icon-button" onClick={() => adjustBet(-5)} disabled={oneTime!==null || activeBettingPolicy !== 'flat' || betDollars <= minimumBetDollars} aria-label="Decrease wager">
+                    <button type="button" className="icon-button" onClick={() => adjustBet(-5)} disabled={following || oneTime!==null || activeBettingPolicy !== 'flat' || betDollars <= minimumBetDollars} aria-label="Decrease wager">
                       <Minus size={16} />
                     </button>
-                    <strong>{formatMoney(currentBetCents)}</strong>
-                    <button type="button" className="icon-button" onClick={() => adjustBet(5)} disabled={oneTime!==null || activeBettingPolicy !== 'flat' || betDollars >= maximumBetDollars} aria-label="Increase wager">
+                    <strong>{following&&quote.loading?'…':formatMoney(currentBetCents)}</strong>
+                    <button type="button" className="icon-button" onClick={() => adjustBet(5)} disabled={following || oneTime!==null || activeBettingPolicy !== 'flat' || betDollars >= maximumBetDollars} aria-label="Increase wager">
                       <Plus size={16} />
                     </button>
                   </div>
@@ -959,8 +1013,9 @@ function Table({ practice, preferences, initial }: {
                     </div>
                   )}
                   {notice && <span className="notice-text" role="alert">{notice}</span>}
-                  <button type="button" className="primary-action" onClick={dealNextHand} disabled={!canAffordBet}>
-                    <span>{table.stage === 'settled' ? 'DEAL NEXT HAND' : 'DEAL'}</span>
+                  <button type="button" className="primary-action" onClick={following&&quote.rule==='watch'?observeRound:dealNextHand}
+                    disabled={following&&quote.rule==='watch'?locked||quote.loading:!canAffordBet}>
+                    <span>{following&&quote.rule==='watch'?'SIT OUT':table.stage === 'settled' ? 'DEAL NEXT HAND' : 'DEAL'}</span>
                     <ArrowUp size={17} aria-hidden="true" />
                   </button>
                 </div>
@@ -1021,10 +1076,13 @@ function Table({ practice, preferences, initial }: {
               </>
             )}
           </div>
-          {!practice && bettingOpen && <WatchPanel
-            count={countVisible?watchCount(shoe,table.cardsRemaining,watchLedger):null}
+          {!practice && block && <PlanBar plan={block} locked={locked} edit={()=>setEditing(true)}
+            enabled={coached} quote={quote} apply={setOneTime} selected={oneTime}
+            sitOut={observeRound} prefill={prefill} follow={v=>{setPrefill(v);setOneTime(null)}}/>}
+          {!practice && bettingOpen && !promptPlan && <WatchPanel
+            count={showCount&&strategyMode!=='exam'?watchCount(shoe,table.cardsRemaining,watchLedger):null}
             cut={capacity-table.cardsRemaining>=shuffleAt(shoe)} rounds={watched} last={guest} next={observeRound}
-            running={watching} setRunning={setWatching} locked={comparisonRunning} />}
+            running={watching} setRunning={setWatching} locked={comparisonRunning || promptPlan} />}
         </section>
 
         <aside className="session-rail" aria-label="Strategy Coach">
@@ -1095,18 +1153,15 @@ function Table({ practice, preferences, initial }: {
 
           {coachEnabled && strategyMode !== 'classic' && strategyMode !== 'exam' && (
             <div className="coach-content">
-              {!practice && bettingOpen && !watching && (
-                <WagerCoach shoe={shoe} left={table.cardsRemaining} seen={countState} visible={showCount}
-                  money={formatMoney} bank={table.balanceCents} min={minimumBetDollars*100} max={maximumBetDollars*100}
-                  selected={oneTime} apply={setOneTime} />
-              )}
-              {!practice && bettingOpen && !watching && <RiskPanel
+              {quote && block && <HybridCard shoe={shoe} quote={quote} plan={block} min={minimumBetDollars*100} bank={table.balanceCents}/>}
+              {!practice && bettingOpen && !watching && !promptPlan && <RiskPanel
                 shoe={shoe} bank={table.balanceCents} min={minimumBetDollars*100} max={maximumBetDollars*100}
                 visible={showCount} seen={countState} left={table.cardsRemaining} money={formatMoney}
-                selected={oneTime} apply={setOneTime} next={riskNext} message={sequence.message}
-                horizon={riskHorizon} setHorizon={n=>{
-                  if(!n || !riskHorizon){setSequence({next:0,message:''});setOneTime(null)}
-                  setRiskHorizon(n)
+                selected={oneTime} apply={setOneTime} next={riskPending} message={sequence.message}
+                horizon={remaining} reserve={reserve} enabled={compareMart} toggle={enabled=>{
+                  setSequence({next:0,message:''})
+                  setOneTime(null)
+                  setCompareMart(enabled)
                 }} />}
               {practice && (
                 <details className="opening-preview" onToggle={e=>setPreview(e.currentTarget.open)}>
@@ -1118,19 +1173,14 @@ function Table({ practice, preferences, initial }: {
 
               {!practice && bettingOpen && hasBetPanel && (
                 <div className="betting-panel">
-                  <span className="eyebrow">BETTING ANALYSIS · SIMULATED ONLY</span>
+                  <span className="eyebrow">MANUAL WAGER · TABLE LIMITS</span>
                   {bettingPolicy==='count-ramp'&&!rampReady&&<p className="joint-limit">The ramp is paused. This deal uses your flat wager.</p>}
                   <label className="mode-select">
-                    <span>Betting policy</span>
+                    <span>Default wager before Use once</span>
                     <select value={bettingPolicy} onChange={(event) => { setOneTime(null); setBettingPolicy(event.target.value as BettingPolicy) }}>
                       <option value="flat">Flat wager</option>
                       <option value="fixed-fraction">Fixed bankroll fraction</option>
                       <option value="count-ramp" disabled={!rampReady}>1–4 Hi-Lo ramp · simulation</option>
-                      <option value="full-kelly" disabled>Full Kelly · unavailable</option>
-                      <option value="half-kelly" disabled>Half Kelly · unavailable</option>
-                      <option value="quarter-kelly" disabled>Quarter Kelly · unavailable</option>
-                      <option value="risk-constrained" disabled>Risk-constrained · unavailable</option>
-                      <option value="observation-only" disabled>Observation-only · unsupported</option>
                     </select>
                   </label>
                   {bettingPolicy === 'fixed-fraction' && (
@@ -1165,7 +1215,7 @@ function Table({ practice, preferences, initial }: {
                   </div>}
                   {!rampReady&&<p className="coach-detailed">The simulated ramp requires Hi-Lo deviations, a visible count and Standard casino rules with six decks, 75% cut and 3:2 payout.</p>}
                   {rampReady&&<p className="coach-detailed">The 1–4 ramp bets the minimum through +1, twice it at +2, three times at +3 and four times at +4 or higher. Hiding the count or changing modes resets the ramp to flat.</p>}
-                  <div className="count-row"><span>Policy wager</span><strong>{bettingRecommendation.suggestedWagerCents === null ? 'Unavailable' : formatMoney(bettingRecommendation.suggestedWagerCents)}</strong></div>
+                  <div className="count-row"><span>Default wager</span><strong>{bettingRecommendation.suggestedWagerCents === null ? 'Unavailable' : formatMoney(bettingRecommendation.suggestedWagerCents)}</strong></div>
                   {oneTime!==null && <p className="coach-detailed">Next deal only · {formatMoney(oneTime)} overrides this policy.</p>}
                   <p className="coach-detailed">{bettingRecommendation.explanation}</p>
                   <p className="coach-detailed">Wagers use {chipStep}¢ increments so payouts settle in whole cents. The ramp is an experiment. It increases the amount at risk.</p>
@@ -1176,7 +1226,7 @@ function Table({ practice, preferences, initial }: {
                 <section className="risk-panel" aria-label="Bankroll and session risk">
                   <span className="eyebrow">RISK FROM YOUR HAND HISTORY</span>
                   <p className="coach-detailed">
-                    Uses completed round outcomes: net profit and total stakes include split hands, doubles, naturals, and insurance. Risk paths use your selected flat or fixed-fraction wager method.
+                    Separate history projection using flat or fixed-fraction bets. It does not simulate your hybrid plan.
                   </p>
                   <div className="count-row"><span>Completed round sample</span>                  <strong>{observedRoundOutcomes.length}</strong></div>
                   <div className="count-row"><span>Projected wager policy</span><strong>{activeBettingPolicy === 'flat' ? 'Flat' : 'Fixed fraction'}</strong></div>
@@ -1190,7 +1240,7 @@ function Table({ practice, preferences, initial }: {
                   </label>
                   <div className="risk-controls">
                     <label className="mode-select">
-                      <span>Session horizon</span>
+                      <span>Separate history projection length</span>
                       <select value={riskSessionRounds} onChange={(event) => setRiskSessionRounds(Number(event.target.value))}>
                         <option value={50}>50 rounds</option>
                         <option value={100}>100 rounds</option>
@@ -1282,7 +1332,7 @@ function Table({ practice, preferences, initial }: {
                       />
                     </label>
                   </div>
-                  <div className="count-row"><span>Opening wager · same for both</span><strong>{formatMoney(currentBetCents)}</strong></div>
+                  <div className="count-row"><span>Opening wager · same for both</span><strong>{following&&quote.loading?'…':formatMoney(currentBetCents)}</strong></div>
                   <button type="button" className="composition-table-button comparison-run" onClick={() => void runStrategyComparison()} disabled={comparisonRunning || !canAffordBet}>
                     {comparisonRunning ? 'SIMULATION RUNNING…' : 'RUN PAIRED COMPARISON'}
                   </button>

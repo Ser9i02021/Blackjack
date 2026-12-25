@@ -39,7 +39,7 @@ const unavailablePolicyExplanations: Record<Exclude<BettingPolicy, SupportedBett
   'half-kelly': 'Half Kelly is disabled until a validated blackjack outcome distribution and player-advantage estimate are available.',
   'quarter-kelly': 'Quarter Kelly is disabled until a validated blackjack outcome distribution and player-advantage estimate are available.',
   'risk-constrained': 'Risk-constrained betting is disabled until session risk and calibrated outcome distributions are modeled.',
-  'observation-only': 'The current simulator requires a wager to advance a round; observation-only play is not supported.',
+  'observation-only': 'Deal requires a wager. To observe a guest instead, use Sit out one round.',
 }
 
 export function calculateBetRecommendation(request: BettingRequest): BettingRecommendation {

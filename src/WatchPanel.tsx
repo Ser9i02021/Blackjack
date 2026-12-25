@@ -33,14 +33,14 @@ export function WatchPanel({count,cut,rounds,last,next,running,setRunning,locked
         <label>Pause at <select value={threshold} disabled={running} onChange={e=>setThreshold(Number(e.target.value))}>
           {[1,2,3,4,5].map(n=><option key={n} value={n}>+{n}</option>)}
         </select></label>
-        <button type="button" disabled={!running&&(locked||ready)} onClick={()=>{if(!running&&cut)next(); setRunning(!running)}}>
+        <button type="button" disabled={!running&&(locked||ready)} onClick={()=>{setRunning(!running); if(!running&&cut)next()}}>
           {running?<><Pause size={13}/> Stop watching</>:ready?'Threshold reached':'Auto watch'}
         </button>
       </>}
     </div>
     <p aria-live="polite">{last && <strong>Guest moves · {last}. </strong>}
-      {running?'Watching up to the threshold or cut.':ready?'Count reached. Choose Deal to play the next round.':
-        'A guest takes your seat. Your balance stays the same. Choose Deal to play.'}</p>
-    {count!==null && <small>Auto watch stops at the chosen Hi-Lo count or the cut. It never places a bet.</small>}
+      {running?'Watching up to the threshold or cut.':ready?'Watch threshold reached. Check the current edge before deciding.':
+        'A guest takes your seat. Your balance stays the same. Watching counts toward the session limit.'}</p>
+    {count!==null && <small>Auto watch uses your Hi-Lo threshold independently of the coach. It stops at the threshold, cut or session limit and never bets.</small>}
   </section>
 }

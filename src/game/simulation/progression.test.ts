@@ -6,7 +6,7 @@ import {recommendBasicStrategy} from '../strategy/basicStrategy'
 import {createPublicGameState} from '../strategy/publicGameState'
 import {publicPool} from '../strategy/wagerCoach'
 import {buildRound} from './opening'
-import {advance,forecast,interval} from './progression'
+import {advance,forecast,interval,pathBudget} from './progression'
 import {seededRandom,shuffleCards} from './strategyComparison'
 
 const q={pool:publicPool(standardShoe,312,{observedCards:0,exposedFrequencies:{}})!,
@@ -56,4 +56,16 @@ it('replays short-bankroll sessions against the live engine',()=>{
       expect(state.cardsRemaining).toBe(cards.length)
     }
   }
+})
+
+it('counts only blocked increases that occur inside the horizon',()=>{
+  const r=forecast({...q,horizon:1,max:q.min},500)
+  expect(r.martingale.blocked).toBe(0)
+})
+it('uses the selected horizon to budget raises and limits work for long plans',()=>{
+  const r=forecast({...q,horizon:5,bank:5000,next:2000,reserve:true},300)
+  expect(r.martingale.held).toBe(300)
+  const one=forecast({...q,horizon:1,bank:5000,next:2000,reserve:true},300)
+  expect(one.martingale.held).toBe(0)
+  expect(pathBudget(10000)).toBe(500)
 })

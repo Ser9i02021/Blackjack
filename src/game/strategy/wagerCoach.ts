@@ -65,9 +65,9 @@ export function chooseOpening({fit, check}: Estimate, limits: Limits) {
   const edge = moments(check, x => x)
   const growth = moments(check, x => Math.log1p(x*candidate/limits.bank))
   const reason = !(score(candidate) > 0)
-    ? 'No fully funded opening amount beat sitting out in the first sample.'
+    ? 'The first sample did not support a raise.'
     : !(growth.low > 0)
       ? 'The second sample could not confirm positive log growth at this amount.'
       : ''
-  return { cents: reason ? 0 : candidate, candidate, edge, growth, reason }
+  return { cents: reason ? floor : candidate, candidate, edge, growth, reason }
 }
